@@ -1,0 +1,596 @@
+package com.example.ui.screens
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.local.AppPreferences
+import com.example.data.model.AutoLockOption
+import com.example.data.model.ClipboardTimeoutOption
+import com.example.data.model.ServerSession
+import com.example.data.model.ThemeMode
+import com.example.data.model.VaultFolder
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.LocalBottomNavInset
+import com.example.ui.theme.ScallopShape
+import com.example.ui.theme.bouncyPress
+import com.example.ui.theme.rememberHapticController
+import com.example.ui.theme.staggeredEntrance
+import java.text.DateFormat
+import java.util.Date
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    session: ServerSession,
+    preferences: AppPreferences,
+    folders: List<VaultFolder>,
+    onSyncNow: () -> Unit,
+    onLockVault: () -> Unit,
+    onSignOut: () -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    onAutoLockChange: (AutoLockOption) -> Unit,
+    onClipboardTimeoutChange: (ClipboardTimeoutOption) -> Unit,
+    onShowFaviconsChange: (Boolean) -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onDeleteFolder: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHapticController()
+    var showFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var showSignOutDialog by remember { mutableStateOf(false) }
+
+    if (showFolderDialog) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showFolderDialog = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Tus carpetas",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it },
+                        label = { Text("Nueva carpeta") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalIconButton(
+                        onClick = {
+                            if (newFolderName.isNotBlank()) {
+                                haptics.confirm()
+                                onCreateFolder(newFolderName)
+                                newFolderName = ""
+                            }
+                        },
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Crear carpeta")
+                    }
+                }
+                if (folders.isEmpty()) {
+                    Text(
+                        text = "Aún no tienes carpetas creadas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    folders.forEach { folder ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(folder.name, style = MaterialTheme.typography.bodyLarge)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptics.heavy()
+                                        onDeleteFolder(folder.id)
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar carpeta")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            title = { Text("Cerrar sesión") },
+            text = { Text("Tus claves seguirán a salvo en tu nube, pero se quitarán de este teléfono.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.heavy()
+                        showSignOutDialog = false
+                        onSignOut()
+                    }
+                ) {
+                    Text("Salir", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        showSignOutDialog = false
+                    }
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    val lastSyncLabel = remember(session.lastSyncEpochMs) {
+        if (session.lastSyncEpochMs <= 0L) "Sin actualizar aún"
+        else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+            .format(Date(session.lastSyncEpochMs))
+    }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val bottomInset = LocalBottomNavInset.current +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
+    ) {
+        MediumTopAppBar(
+            title = {
+                Text(
+                    text = "Ajustes",
+                    style = MaterialTheme.typography.headlineMedium
+                )
+            },
+            scrollBehavior = scrollBehavior,
+            windowInsets = WindowInsets.statusBars,
+            colors = TopAppBarDefaults.mediumTopAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            )
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = bottomInset + 32.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .widthIn(max = 620.dp)
+                    .fillMaxSize()
+            ) {
+                // Account Card
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(30.dp),
+                    modifier = Modifier
+                        .staggeredEntrance(1)
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Surface(
+                                color = if (session.isDemoMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = ScallopShape(lobes = 8, depthFraction = 0.08f),
+                                modifier = Modifier.size(50.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudDone,
+                                        contentDescription = null,
+                                        tint = if (session.isDemoMode) MaterialTheme.colorScheme.secondary else EmeraldSuccess
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (session.isDemoMode) "Vista previa con ejemplos" else "Conectado a tu nube",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = session.email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "${session.serverUrl}\nActualizado: $lastSyncLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val syncInteraction = remember { MutableInteractionSource() }
+                            Button(
+                                onClick = {
+                                    haptics.confirm()
+                                    onSyncNow()
+                                },
+                                shape = CircleShape,
+                                interactionSource = syncInteraction,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .bouncyPress(syncInteraction)
+                                    .testTag("settings_sync_button")
+                            ) {
+                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Actualizar")
+                            }
+                            val foldersInteraction = remember { MutableInteractionSource() }
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tap()
+                                    showFolderDialog = true
+                                },
+                                shape = CircleShape,
+                                interactionSource = foldersInteraction,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .bouncyPress(foldersInteraction)
+                                    .testTag("settings_folders_button")
+                            ) {
+                                Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Carpetas (${folders.size})")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Security Preferences
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .staggeredEntrance(2)
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Privacidad y comodidad", style = MaterialTheme.typography.titleMedium)
+
+                        Text(
+                            text = "Cerrar automáticamente al salir de la app",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AutoLockOption.entries.forEach { option ->
+                                FilterChip(
+                                    selected = preferences.autoLock == option,
+                                    onClick = {
+                                        haptics.tap()
+                                        onAutoLockChange(option)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    shape = CircleShape
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = "Borrar contraseñas copiadas tras",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ClipboardTimeoutOption.entries.forEach { option ->
+                                FilterChip(
+                                    selected = preferences.clipboardTimeout == option,
+                                    onClick = {
+                                        haptics.tap()
+                                        onClipboardTimeoutChange(option)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    shape = CircleShape
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Logotipos de páginas web", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "Muestra los iconos de cada sitio en tu lista",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.showFavicons,
+                                onCheckedChange = { checked ->
+                                    haptics.tap()
+                                    onShowFaviconsChange(checked)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Appearance Material 3 Expressive
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .staggeredEntrance(3)
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Estilo y color", style = MaterialTheme.typography.titleMedium)
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ThemeMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = preferences.themeMode == mode,
+                                    onClick = {
+                                        haptics.tap()
+                                        onThemeModeChange(mode)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    shape = CircleShape
+                                )
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Colores de tu fondo (Material You)", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = "Combina la app con los tonos de tu teléfono",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = preferences.dynamicColor,
+                                    onCheckedChange = { checked ->
+                                        haptics.tap()
+                                        onDynamicColorChange(checked)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Session actions
+            item {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.staggeredEntrance(4)
+                ) {
+                    val lockInteraction = remember { MutableInteractionSource() }
+                    OutlinedButton(
+                        onClick = {
+                            haptics.confirm()
+                            onLockVault()
+                        },
+                        shape = CircleShape,
+                        interactionSource = lockInteraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .bouncyPress(lockInteraction)
+                            .testTag("settings_lock_button")
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Bloquear ahora")
+                    }
+
+                    val signOutInteraction = remember { MutableInteractionSource() }
+                    Button(
+                        onClick = {
+                            haptics.heavy()
+                            showSignOutDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        shape = CircleShape,
+                        interactionSource = signOutInteraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .bouncyPress(signOutInteraction)
+                            .testTag("settings_signout_button")
+                    ) {
+                        Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Cerrar sesión")
+                    }
+                }
+            }
+        }
+        }
+    }
+}

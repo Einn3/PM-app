@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">NodeWarden</string>
+    <string name="nav_vault">Mis claves</string>
+    <string name="nav_generator">Crear clave</string>
+    <string name="nav_health">Chequeo</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="login_title">¡Hola! Tu bóveda personal</string>
+    <string name="login_subtitle">Guarda tus contraseñas, tarjetas y notas en un solo lugar con tu nube NodeWarden.</string>
+    <string name="server_url_label">Dirección de tu nube NodeWarden</string>
+    <string name="server_url_placeholder">https://mi-boveda.workers.dev</string>
+    <string name="email_label">Tu correo electrónico</string>
+    <string name="master_password_label">Tu contraseña maestra</string>
+    <string name="two_factor_label">Código de verificación (2FA)</string>
+    <string name="connect_button">Entrar a mi bóveda</string>
+    <string name="demo_mode_button">Probar vista previa sin cuenta</string>
+    <string name="demo_mode_badge">Vista previa con ejemplos</string>
+    <string name="vault_locked_title">¡Qué bueno verte!</string>
+    <string name="vault_locked_subtitle">Escribe tu contraseña maestra para abrir tus cuentas.</string>
+    <string name="unlock_button">Abrir bóveda</string>
+    <string name="search_placeholder">Buscar apps, tarjetas o notas…</string>
+    <string name="empty_vault_title">Aún no hay nada por aquí</string>
+    <string name="empty_vault_subtitle">Toca el botón + para guardar tu primera cuenta o sincroniza con tu nube.</string>
+    <string name="new_credential">Añadir cuenta</string>
+    <string name="sync_now">Actualizar</string>
+    <string name="lock_vault">Bloquear</string>
+    <string name="sign_out">Cerrar sesión</string>
+</resources>
