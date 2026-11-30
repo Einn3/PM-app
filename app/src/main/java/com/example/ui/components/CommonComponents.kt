@@ -81,6 +81,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -89,6 +90,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.crypto.PasswordAnalysis
@@ -160,11 +164,18 @@ fun CipherAvatar(
         contentAlignment = Alignment.Center
     ) {
         if (iconUrl != null) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val sizePx = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
+            val context = LocalContext.current
+            val imageRequest = remember(iconUrl, sizePx, context) {
+                ImageRequest.Builder(context)
                     .data(iconUrl)
+                    .size(sizePx)
+                    .allowRgb565(true)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            SubcomposeAsyncImage(
+                model = imageRequest,
                 contentDescription = "Icono de ${cipher.name}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -579,11 +590,16 @@ fun TotpLiveCard(
     onCopyCode: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(totpSecret) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(500L)
+    LaunchedEffect(totpSecret, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val current = System.currentTimeMillis()
+                nowMs = current
+                val msUntilNextSecond = (1000L - (current % 1000L)).coerceAtLeast(50L) + 15L
+                delay(msUntilNextSecond)
+            }
         }
     }
 
@@ -886,6 +902,7 @@ fun ExpressiveWavyProgressRing(
     waves: Int = 10
 ) {
     val clamped = progress.coerceIn(0f, 1f)
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val strokePx = strokeWidth.toPx()
         val ampPx = waveAmplitude.toPx()
@@ -903,7 +920,7 @@ fun ExpressiveWavyProgressRing(
         if (clamped > 0.01f) {
             val totalSteps = (waves * 10 * clamped).toInt().coerceAtLeast(12)
             val maxSweep = 2.0 * PI * clamped
-            val path = Path()
+            path.reset()
             for (i in 0..totalSteps) {
                 val frac = i.toDouble() / totalSteps.toDouble()
                 val angle = -PI / 2.0 + maxSweep * frac

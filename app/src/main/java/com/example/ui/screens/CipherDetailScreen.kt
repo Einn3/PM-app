@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -85,15 +86,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.crypto.PasswordGenerator
+import com.example.crypto.QrCodeHelper
 import com.example.crypto.SshKeyGenerator
 import com.example.crypto.TotpGenerator
 import com.example.data.model.CipherType
+import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.ui.components.AnimatedCopyIconButton
 import com.example.ui.components.CipherAvatar
+import com.example.ui.components.CipherAttachmentsSection
 import com.example.ui.components.ColorCodedPasswordText
 import com.example.ui.components.ExpressiveSplitButton
 import com.example.ui.components.PasswordStrengthMeter
+import com.example.ui.components.QrDisplayModalSheet
 import com.example.ui.components.SplitMenuAction
 import com.example.ui.components.TotpLiveCard
 import com.example.ui.theme.ExpressiveMotion
@@ -117,7 +122,12 @@ fun CipherDetailScreen(
     onRestore: () -> Unit,
     onHardDelete: () -> Unit,
     onCopy: (label: String, value: String, sensitive: Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAttachmentBusy: Boolean = false,
+    onUploadAttachment: (fileName: String, bytes: ByteArray) -> Unit = { _, _ -> },
+    onDownloadAttachment: (VaultAttachment, onDecrypted: (ByteArray) -> Unit) -> Unit = { _, _ -> },
+    onDeleteAttachment: (String) -> Unit = {},
+    onAttachmentFeedback: (String) -> Unit = {}
 ) {
     val haptics = rememberHapticController()
     Column(
@@ -176,7 +186,12 @@ fun CipherDetailScreen(
             onRestore = onRestore,
             onHardDelete = onHardDelete,
             onCopy = onCopy,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            isAttachmentBusy = isAttachmentBusy,
+            onUploadAttachment = onUploadAttachment,
+            onDownloadAttachment = onDownloadAttachment,
+            onDeleteAttachment = onDeleteAttachment,
+            onAttachmentFeedback = onAttachmentFeedback
         )
     }
 }
@@ -195,7 +210,12 @@ fun CipherDetailContent(
     onRestore: () -> Unit,
     onHardDelete: () -> Unit,
     onCopy: (label: String, value: String, sensitive: Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAttachmentBusy: Boolean = false,
+    onUploadAttachment: (fileName: String, bytes: ByteArray) -> Unit = { _, _ -> },
+    onDownloadAttachment: (VaultAttachment, onDecrypted: (ByteArray) -> Unit) -> Unit = { _, _ -> },
+    onDeleteAttachment: (String) -> Unit = {},
+    onAttachmentFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = rememberHapticController()
@@ -203,6 +223,19 @@ fun CipherDetailContent(
     var passwordRevealed by remember(cipher.id) { mutableStateOf(false) }
     var cardRevealed by remember(cipher.id) { mutableStateOf(false) }
     var confirmDeleteDialog by remember { mutableStateOf(false) }
+    var qrModalData by remember { mutableStateOf<Triple<String, String, String>?>(null) } // title, subtitle, payload
+
+    if (qrModalData != null) {
+        val (qrTitle, qrSubtitle, qrPayload) = qrModalData!!
+        QrDisplayModalSheet(
+            title = qrTitle,
+            subtitle = qrSubtitle,
+            payload = qrPayload,
+            copyLabel = "Copiar datos",
+            onCopyPayload = { onCopy(qrTitle, qrPayload, false) },
+            onDismiss = { qrModalData = null }
+        )
+    }
 
     val starScale by animateFloatAsState(
         targetValue = if (cipher.favorite) 1.16f else 1f,
@@ -420,6 +453,26 @@ fun CipherDetailContent(
                             onCopyCode = { code -> onCopy("Código temporal", code, true) },
                             modifier = Modifier.staggeredEntrance(2)
                         )
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.tap()
+                                val payload = QrCodeHelper.buildTotpQrPayload(cipher.name, login.totp)
+                                qrModalData = Triple(
+                                    "QR de verificación 2FA",
+                                    "Escanea este código con otro autenticador para respaldar tu 2FA.",
+                                    payload
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .staggeredEntrance(2)
+                                .testTag("detail_totp_qr_button")
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Mostrar código QR 2FA")
+                        }
                     }
 
                     Surface(
@@ -768,10 +821,22 @@ fun CipherDetailContent(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        AnimatedCopyIconButton(
-                                            onCopy = { onCopy("Clave pública SSH", ssh.publicKey, false) },
-                                            contentDescription = "Copiar clave pública"
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = {
+                                                haptics.tap()
+                                                qrModalData = Triple(
+                                                    "Clave pública SSH",
+                                                    cipher.name,
+                                                    ssh.publicKey
+                                                )
+                                            }) {
+                                                Icon(Icons.Rounded.QrCode2, contentDescription = "Mostrar QR de clave pública")
+                                            }
+                                            AnimatedCopyIconButton(
+                                                onCopy = { onCopy("Clave pública SSH", ssh.publicKey, false) },
+                                                contentDescription = "Copiar clave pública"
+                                            )
+                                        }
                                     }
                                     Surface(
                                         color = MaterialTheme.colorScheme.surface,
@@ -924,6 +989,28 @@ fun CipherDetailContent(
                                         )
                                     }
                                     PasswordStrengthMeter(analysis = analysis)
+                                }
+                            }
+
+                            if (wifi.ssid.isNotBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        qrModalData = Triple(
+                                            "QR de red Wi-Fi",
+                                            "Escanea desde otro móvil para conectarte a ${wifi.ssid}",
+                                            QrCodeHelper.buildWifiQrPayload(wifi)
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("detail_wifi_qr_button")
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Compartir Wi-Fi con código QR")
                                 }
                             }
                         }
@@ -1171,6 +1258,22 @@ fun CipherDetailContent(
                                     value = wallet.walletAddress,
                                     onCopy = { onCopy("Dirección", wallet.walletAddress, false) }
                                 )
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        qrModalData = Triple(
+                                            "Dirección pública",
+                                            wallet.network.ifBlank { cipher.name },
+                                            wallet.walletAddress
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Mostrar QR de dirección")
+                                }
                             }
                             if (wallet.seedPhrase.isNotBlank()) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1356,6 +1459,17 @@ fun CipherDetailContent(
                         }
                     }
                 }
+
+                CipherAttachmentsSection(
+                    attachments = cipher.attachments,
+                    isDeleted = cipher.isDeleted,
+                    isBusy = isAttachmentBusy,
+                    onUploadAttachment = onUploadAttachment,
+                    onDownloadAttachment = onDownloadAttachment,
+                    onDeleteAttachment = onDeleteAttachment,
+                    onFeedback = onAttachmentFeedback,
+                    modifier = Modifier.staggeredEntrance(7)
+                )
             }
         }
 

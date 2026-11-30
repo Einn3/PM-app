@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Logout
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.crypto.BiometricHelper
 import com.example.data.model.ServerSession
 import com.example.ui.components.WorkerBadgePill
 import com.example.ui.theme.CloverShape
@@ -83,13 +88,43 @@ fun LockScreen(
     errorMessage: String?,
     onUnlock: (String) -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    biometricEnabled: Boolean = false,
+    onBiometricUnlock: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val haptics = rememberHapticController()
     var masterPassword by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
+    var bioError by remember { mutableStateOf<String?>(null) }
     val host = remember(session.serverUrl) {
         runCatching { URI(session.serverUrl).host ?: session.serverUrl }.getOrDefault(session.serverUrl)
+    }
+    val biometricReady = remember(biometricEnabled, context) {
+        biometricEnabled &&
+            BiometricHelper.canAuthenticate(context) &&
+            BiometricHelper.findFragmentActivity(context) != null
+    }
+
+    fun triggerBiometrics() {
+        val activity = BiometricHelper.findFragmentActivity(context) ?: return
+        bioError = null
+        BiometricHelper.authenticate(
+            activity = activity,
+            onSuccess = {
+                haptics.confirm()
+                onBiometricUnlock()
+            },
+            onError = { msg ->
+                bioError = msg
+            }
+        )
+    }
+
+    LaunchedEffect(biometricReady) {
+        if (biometricReady) {
+            triggerBiometrics()
+        }
     }
 
     Box(
@@ -219,8 +254,9 @@ fun LockScreen(
                             .testTag("unlock_password_input")
                     )
 
+                    val displayedError = errorMessage ?: bioError
                     AnimatedVisibility(
-                        visible = !errorMessage.isNullOrBlank(),
+                        visible = !displayedError.isNullOrBlank(),
                         enter = expandVertically(ExpressiveMotion.bouncySpring()) + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -230,7 +266,7 @@ fun LockScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = errorMessage.orEmpty(),
+                                text = displayedError.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(12.dp)
@@ -274,6 +310,28 @@ fun LockScreen(
                                     Text(stringResource(R.string.unlock_button))
                                 }
                             }
+                        }
+                    }
+
+                    if (biometricReady) {
+                        val bioInteraction = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.tap()
+                                triggerBiometrics()
+                            },
+                            enabled = !isUnlocking,
+                            shape = CircleShape,
+                            interactionSource = bioInteraction,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .bouncyPress(bioInteraction)
+                                .testTag("unlock_biometric_button")
+                        ) {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Usar huella o rostro")
                         }
                     }
                 }

@@ -30,10 +30,25 @@ data class AppPreferences(
     val dynamicColor: Boolean = true,
     val autoLock: AutoLockOption = AutoLockOption.FIVE_MINUTES,
     val clipboardTimeout: ClipboardTimeoutOption = ClipboardTimeoutOption.THIRTY_SECONDS,
-    val showFavicons: Boolean = true
+    val showFavicons: Boolean = true,
+    val blockScreenshots: Boolean = false,
+    val biometricEnabled: Boolean = false
 )
 
-class SessionPreferences(private val context: Context) {
+interface SecretProtector {
+    fun encrypt(plaintext: String): String
+    fun decrypt(payload: String): String
+}
+
+private object KeystoreSecretProtector : SecretProtector {
+    override fun encrypt(plaintext: String): String = KeystoreCrypto.encrypt(plaintext)
+    override fun decrypt(payload: String): String = KeystoreCrypto.decrypt(payload)
+}
+
+class SessionPreferences(
+    private val context: Context,
+    private val secretProtector: SecretProtector = KeystoreSecretProtector
+) {
 
     private object Keys {
         val SERVER_URL = stringPreferencesKey("server_url")
@@ -49,6 +64,7 @@ class SessionPreferences(private val context: Context) {
         val ENC_ACCESS_TOKEN = stringPreferencesKey("enc_access_token")
         val ENC_REFRESH_TOKEN = stringPreferencesKey("enc_refresh_token")
         val ENC_PROTECTED_KEY = stringPreferencesKey("enc_protected_key")
+        val ENC_BIOMETRIC_VAULT_KEY = stringPreferencesKey("enc_biometric_vault_key")
 
         // UI / Security prefs
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -56,6 +72,8 @@ class SessionPreferences(private val context: Context) {
         val AUTO_LOCK_MIN = intPreferencesKey("auto_lock_min")
         val CLIPBOARD_SEC = intPreferencesKey("clipboard_sec")
         val SHOW_FAVICONS = booleanPreferencesKey("show_favicons")
+        val BLOCK_SCREENSHOTS = booleanPreferencesKey("block_screenshots")
+        val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -70,7 +88,10 @@ class SessionPreferences(private val context: Context) {
             clipboardTimeout = ClipboardTimeoutOption.entries.firstOrNull {
                 it.seconds == (prefs[Keys.CLIPBOARD_SEC] ?: ClipboardTimeoutOption.THIRTY_SECONDS.seconds)
             } ?: ClipboardTimeoutOption.THIRTY_SECONDS,
-            showFavicons = prefs[Keys.SHOW_FAVICONS] ?: true
+            showFavicons = prefs[Keys.SHOW_FAVICONS] ?: true,
+            blockScreenshots = prefs[Keys.BLOCK_SCREENSHOTS] ?: false,
+            biometricEnabled = (prefs[Keys.BIOMETRIC_ENABLED] ?: false) &&
+                !prefs[Keys.ENC_BIOMETRIC_VAULT_KEY].isNullOrBlank()
         )
     }
 
@@ -92,9 +113,9 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.KDF_ITERATIONS] = session.kdfIterations
             prefs[Keys.IS_DEMO] = session.isDemoMode
             prefs[Keys.LAST_SYNC] = session.lastSyncEpochMs
-            prefs[Keys.ENC_ACCESS_TOKEN] = KeystoreCrypto.encrypt(secrets.accessToken)
-            prefs[Keys.ENC_REFRESH_TOKEN] = KeystoreCrypto.encrypt(secrets.refreshToken)
-            prefs[Keys.ENC_PROTECTED_KEY] = KeystoreCrypto.encrypt(secrets.protectedKey)
+            prefs[Keys.ENC_ACCESS_TOKEN] = secretProtector.encrypt(secrets.accessToken)
+            prefs[Keys.ENC_REFRESH_TOKEN] = secretProtector.encrypt(secrets.refreshToken)
+            prefs[Keys.ENC_PROTECTED_KEY] = secretProtector.encrypt(secrets.protectedKey)
         }
     }
 
@@ -121,9 +142,9 @@ class SessionPreferences(private val context: Context) {
         val prefs = context.dataStore.data.first()
         val encProtectedKey = prefs[Keys.ENC_PROTECTED_KEY] ?: return null
         return StoredSecrets(
-            accessToken = KeystoreCrypto.decrypt(prefs[Keys.ENC_ACCESS_TOKEN].orEmpty()),
-            refreshToken = KeystoreCrypto.decrypt(prefs[Keys.ENC_REFRESH_TOKEN].orEmpty()),
-            protectedKey = KeystoreCrypto.decrypt(encProtectedKey)
+            accessToken = secretProtector.decrypt(prefs[Keys.ENC_ACCESS_TOKEN].orEmpty()),
+            refreshToken = secretProtector.decrypt(prefs[Keys.ENC_REFRESH_TOKEN].orEmpty()),
+            protectedKey = secretProtector.decrypt(encProtectedKey)
         )
     }
 
@@ -139,6 +160,8 @@ class SessionPreferences(private val context: Context) {
             prefs.remove(Keys.ENC_ACCESS_TOKEN)
             prefs.remove(Keys.ENC_REFRESH_TOKEN)
             prefs.remove(Keys.ENC_PROTECTED_KEY)
+            prefs.remove(Keys.ENC_BIOMETRIC_VAULT_KEY)
+            prefs[Keys.BIOMETRIC_ENABLED] = false
         }
     }
 
@@ -160,5 +183,28 @@ class SessionPreferences(private val context: Context) {
 
     suspend fun setShowFavicons(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_FAVICONS] = enabled }
+    }
+
+    suspend fun setBlockScreenshots(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BLOCK_SCREENSHOTS] = enabled }
+    }
+
+    suspend fun setBiometricUnlock(enabled: Boolean, encodedVaultKeys: String? = null) {
+        context.dataStore.edit { prefs ->
+            if (enabled && !encodedVaultKeys.isNullOrBlank()) {
+                prefs[Keys.ENC_BIOMETRIC_VAULT_KEY] = secretProtector.encrypt(encodedVaultKeys)
+                prefs[Keys.BIOMETRIC_ENABLED] = true
+            } else {
+                prefs.remove(Keys.ENC_BIOMETRIC_VAULT_KEY)
+                prefs[Keys.BIOMETRIC_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun loadBiometricVaultKeys(): String? {
+        val prefs = context.dataStore.data.first()
+        if (prefs[Keys.BIOMETRIC_ENABLED] != true) return null
+        val enc = prefs[Keys.ENC_BIOMETRIC_VAULT_KEY] ?: return null
+        return secretProtector.decrypt(enc).takeIf { it.isNotBlank() }
     }
 }

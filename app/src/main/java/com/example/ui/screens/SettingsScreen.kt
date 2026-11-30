@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,15 +34,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -65,8 +72,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.crypto.BiometricHelper
 import com.example.data.local.AppPreferences
 import com.example.data.model.AutoLockOption
 import com.example.data.model.ClipboardTimeoutOption
@@ -79,6 +88,7 @@ import com.example.ui.theme.ScallopShape
 import com.example.ui.theme.bouncyPress
 import com.example.ui.theme.rememberHapticController
 import com.example.ui.theme.staggeredEntrance
+import java.nio.charset.StandardCharsets
 import java.text.DateFormat
 import java.util.Date
 
@@ -98,12 +108,110 @@ fun SettingsScreen(
     onShowFaviconsChange: (Boolean) -> Unit,
     onCreateFolder: (String) -> Unit,
     onDeleteFolder: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBlockScreenshotsChange: (Boolean) -> Unit = {},
+    onBiometricChange: (Boolean) -> Unit = {},
+    onExportJson: () -> String = { "{}" },
+    onExportCsv: () -> String = { "" },
+    onImportBackup: (String) -> Unit = {},
+    onBackupFeedback: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val haptics = rememberHapticController()
     var showFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var pendingExportFormat by remember { mutableStateOf<String?>(null) }
+
+    val biometricHardwareReady = remember(context) {
+        BiometricHelper.canAuthenticate(context) && BiometricHelper.findFragmentActivity(context) != null
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val payload = onExportJson()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(payload.toByteArray(StandardCharsets.UTF_8))
+            } ?: error("No se pudo abrir el archivo de destino.")
+        }.onSuccess {
+            onBackupFeedback("Bóveda exportada en JSON")
+        }.onFailure { err ->
+            onBackupFeedback(err.message ?: "Error al exportar JSON")
+        }
+    }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val payload = onExportCsv()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(payload.toByteArray(StandardCharsets.UTF_8))
+            } ?: error("No se pudo abrir el archivo de destino.")
+        }.onSuccess {
+            onBackupFeedback("Bóveda exportada en CSV")
+        }.onFailure { err ->
+            onBackupFeedback(err.message ?: "Error al exportar CSV")
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(StandardCharsets.UTF_8)?.use {
+                it.readText()
+            } ?: error("No se pudo leer el archivo seleccionado.")
+        }.onSuccess { text ->
+            onImportBackup(text)
+        }.onFailure { err ->
+            onBackupFeedback(err.message ?: "Error al leer el archivo")
+        }
+    }
+
+    if (pendingExportFormat != null) {
+        val fmt = pendingExportFormat!!
+        AlertDialog(
+            onDismissRequest = { pendingExportFormat = null },
+            title = { Text("Exportar bóveda ($fmt)") },
+            text = {
+                Text(
+                    "El archivo $fmt se guardará sin cifrar para que puedas respaldarlo o moverlo a otro gestor. Guárdalo en un lugar seguro y bórralo cuando termines."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics.confirm()
+                        pendingExportFormat = null
+                        if (fmt == "JSON") {
+                            exportJsonLauncher.launch("nodewarden-respaldo.json")
+                        } else {
+                            exportCsvLauncher.launch("nodewarden-respaldo.csv")
+                        }
+                    },
+                    shape = CircleShape
+                ) {
+                    Text("Continuar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        pendingExportFormat = null
+                    }
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 
     if (showFolderDialog) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -465,6 +573,100 @@ fun SettingsScreen(
                                 }
                             )
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Fingerprint,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column {
+                                    Text("Desbloqueo biométrico", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = if (biometricHardwareReady) {
+                                            "Abre la bóveda con huella o rostro"
+                                        } else {
+                                            "Configura biometría en los ajustes de tu teléfono"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = preferences.biometricEnabled,
+                                enabled = biometricHardwareReady || preferences.biometricEnabled,
+                                onCheckedChange = { checked ->
+                                    haptics.tap()
+                                    if (!checked) {
+                                        onBiometricChange(false)
+                                    } else {
+                                        val activity = BiometricHelper.findFragmentActivity(context)
+                                        if (activity != null) {
+                                            BiometricHelper.authenticate(
+                                                activity = activity,
+                                                title = "Activar desbloqueo biométrico",
+                                                subtitle = "Confirma tu identidad para activar la biometría",
+                                                negativeText = "Cancelar",
+                                                onSuccess = {
+                                                    haptics.confirm()
+                                                    onBiometricChange(true)
+                                                },
+                                                onError = { msg -> onBackupFeedback(msg) }
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_biometric_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ScreenshotMonitor,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column {
+                                    Text("Proteger contra capturas", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = "Bloquea capturas y vista previa en recientes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = preferences.blockScreenshots,
+                                onCheckedChange = { checked ->
+                                    haptics.tap()
+                                    onBlockScreenshotsChange(checked)
+                                },
+                                modifier = Modifier.testTag("settings_screenshot_switch")
+                            )
+                        }
                     }
                 }
             }
@@ -536,6 +738,83 @@ fun SettingsScreen(
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Backup & Import Card
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .staggeredEntrance(3)
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Respaldo e importación", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = "Exporta tus claves en formato compatible con Bitwarden o importa un respaldo JSON / CSV.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.tap()
+                                    pendingExportFormat = "JSON"
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_export_json_button")
+                            ) {
+                                Text("Exportar JSON")
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.tap()
+                                    pendingExportFormat = "CSV"
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_export_csv_button")
+                            ) {
+                                Text("Exportar CSV")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                haptics.tap()
+                                importBackupLauncher.launch(
+                                    arrayOf("application/json", "text/csv", "text/comma-separated-values", "text/plain", "*/*")
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_import_backup_button")
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Importar bóveda (JSON / CSV)")
                         }
                     }
                 }

@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class ThemeMode(val label: String) {
     SYSTEM("Sistema"),
     LIGHT("Claro"),
@@ -66,17 +68,20 @@ enum class PasswordStrength(val label: String, val score: Int) {
     STRONG("Fuerte", 4)
 }
 
+@Immutable
 data class CipherUri(
     val uri: String,
     val match: Int? = null
 )
 
+@Immutable
 data class CustomField(
     val name: String,
     val value: String,
     val type: Int = 0 // 0 = Text, 1 = Hidden, 2 = Boolean
 )
 
+@Immutable
 data class LoginData(
     val username: String = "",
     val password: String = "",
@@ -84,6 +89,7 @@ data class LoginData(
     val uris: List<CipherUri> = emptyList()
 )
 
+@Immutable
 data class CardData(
     val cardholderName: String = "",
     val brand: String = "",
@@ -93,6 +99,7 @@ data class CardData(
     val code: String = ""
 )
 
+@Immutable
 data class IdentityData(
     val title: String = "",
     val firstName: String = "",
@@ -113,12 +120,14 @@ data class IdentityData(
             .joinToString(" ")
 }
 
+@Immutable
 data class SshKeyData(
     val privateKey: String = "",
     val publicKey: String = "",
     val keyFingerprint: String = ""
 )
 
+@Immutable
 data class WifiData(
     val ssid: String = "",
     val password: String = "",
@@ -126,6 +135,7 @@ data class WifiData(
     val hidden: Boolean = false
 )
 
+@Immutable
 data class ApiCredentialData(
     val provider: String = "",
     val apiKey: String = "",
@@ -134,6 +144,7 @@ data class ApiCredentialData(
     val environment: String = "Producción"
 )
 
+@Immutable
 data class DatabaseData(
     val engine: String = "PostgreSQL",
     val host: String = "",
@@ -143,6 +154,7 @@ data class DatabaseData(
     val password: String = ""
 )
 
+@Immutable
 data class LicenseData(
     val licenseKey: String = "",
     val registeredTo: String = "",
@@ -151,6 +163,7 @@ data class LicenseData(
     val website: String = ""
 )
 
+@Immutable
 data class CryptoWalletData(
     val network: String = "",
     val seedPhrase: String = "",
@@ -158,6 +171,7 @@ data class CryptoWalletData(
     val privateKeyOrPin: String = ""
 )
 
+@Immutable
 data class DocumentData(
     val documentType: String = "Pasaporte",
     val documentNumber: String = "",
@@ -166,6 +180,31 @@ data class DocumentData(
     val expiryDate: String = ""
 )
 
+@Immutable
+data class VaultAttachment(
+    val id: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val sizeName: String = "",
+    val url: String? = null,
+    val keyBase64: String? = null
+)
+
+@Immutable
+data class PendingAttachment(
+    val fileName: String,
+    val bytes: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PendingAttachment) return false
+        return fileName == other.fileName && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int = 31 * fileName.hashCode() + bytes.contentHashCode()
+}
+
+@Immutable
 data class VaultCipher(
     val id: String,
     val type: CipherType,
@@ -188,6 +227,7 @@ data class VaultCipher(
     val cryptoWallet: CryptoWalletData? = null,
     val document: DocumentData? = null,
     val fields: List<CustomField> = emptyList(),
+    val attachments: List<VaultAttachment> = emptyList(),
     val cipherKeyBase64: String? = null
 ) {
     val isDeleted: Boolean get() = !deletedDate.isNullOrBlank()
@@ -248,11 +288,13 @@ data class VaultCipher(
         }
 }
 
+@Immutable
 data class VaultFolder(
     val id: String,
     val name: String
 )
 
+@Immutable
 data class ServerSession(
     val serverUrl: String,
     val email: String,
@@ -263,6 +305,7 @@ data class ServerSession(
     val lastSyncEpochMs: Long = 0L
 )
 
+@Immutable
 sealed interface AuthState {
     data object Loading : AuthState
     data object Unauthenticated : AuthState
@@ -277,11 +320,13 @@ enum class HealthIssueType(val label: String, val description: String) {
     INSECURE_HTTP("URL sin cifrado HTTPS", "La dirección utiliza HTTP en lugar de HTTPS.")
 }
 
+@Immutable
 data class HealthIssue(
     val cipher: VaultCipher,
     val type: HealthIssueType
 )
 
+@Immutable
 data class VaultHealthReport(
     val score: Int = 100,
     val totalLogins: Int = 0,

@@ -14,15 +14,24 @@ import com.example.data.model.IdentityData
 import com.example.data.model.LicenseData
 import com.example.data.model.LoginData
 import com.example.data.model.SshKeyData
+import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFolder
 import com.example.data.model.WifiData
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 object DemoVaultFixtures {
     const val DEMO_PASSWORD = "demo"
     const val DEMO_EMAIL = "sofia.martinez@correo.com"
     const val DEMO_SERVER = "https://boveda.ejemplo.workers.dev"
+    const val DEMO_ATTACHMENT_ID = "demo-att-ssh-recovery"
+    const val DEMO_ATTACHMENT_CONTENT =
+        "# NodeWarden · Archivo de ejemplo cifrado\n" +
+            "Host: vps.estudio-brisa.dev\n" +
+            "Usuario: deploy\n" +
+            "Puerto SSH: 2222\n" +
+            "Nota: Usa siempre la clave ECDSA P-256 almacenada en este elemento.\n"
 
     fun sampleFolders(): List<VaultFolder> = listOf(
         VaultFolder(id = "folder-entretenimiento", name = "Entretenimiento"),
@@ -130,6 +139,14 @@ object DemoVaultFixtures {
                     privateKey = sampleSsh.privateKey,
                     publicKey = sampleSsh.publicKey,
                     keyFingerprint = sampleSsh.fingerprint
+                ),
+                attachments = listOf(
+                    VaultAttachment(
+                        id = DEMO_ATTACHMENT_ID,
+                        fileName = "ssh-vps-config.txt",
+                        sizeBytes = DEMO_ATTACHMENT_CONTENT.toByteArray(StandardCharsets.UTF_8).size.toLong(),
+                        sizeName = "${DEMO_ATTACHMENT_CONTENT.toByteArray(StandardCharsets.UTF_8).size} B"
+                    )
                 )
             ),
             VaultCipher(

@@ -133,6 +133,16 @@ data class CipherSshKeyDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class CipherAttachmentDto(
+    val id: String = "",
+    val url: String? = null,
+    val fileName: String? = null,
+    val key: String? = null,
+    val size: String? = null,
+    val sizeName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class CipherDto(
     val id: String = "",
     val type: Int = 1,
@@ -151,7 +161,8 @@ data class CipherDto(
     val identity: CipherIdentityDto? = null,
     val secureNote: CipherNoteDto? = null,
     val sshKey: CipherSshKeyDto? = null,
-    val fields: List<CipherFieldDto>? = null
+    val fields: List<CipherFieldDto>? = null,
+    val attachments: List<CipherAttachmentDto>? = null
 )
 
 @JsonClass(generateAdapter = true)

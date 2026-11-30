@@ -15,6 +15,8 @@ class SymmetricKeys(
     val encKey: ByteArray,
     val macKey: ByteArray
 ) {
+    fun copy(): SymmetricKeys = SymmetricKeys(encKey.copyOf(), macKey.copyOf())
+
     fun wipe() {
         encKey.fill(0)
         macKey.fill(0)
@@ -34,7 +36,7 @@ object BitwardenCrypto {
             throw IllegalArgumentException("Este cliente soporta PBKDF2-SHA256 (KDF 0). Tu cuenta usa KDF $kdfType.")
         }
         val salt = email.trim().lowercase().toByteArray(StandardCharsets.UTF_8)
-        val safeIterations = iterations.coerceAtLeast(100_000)
+        val safeIterations = iterations.coerceIn(100_000, 2_000_000)
         val spec = PBEKeySpec(masterPassword.toCharArray(), salt, safeIterations, 256)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         return try {
@@ -49,22 +51,14 @@ object BitwardenCrypto {
         masterPassword: String
     ): String {
         val passwordBytes = masterPassword.toByteArray(StandardCharsets.UTF_8)
-        val spec = PBEKeySpec(
-            Base64.encodeToString(masterKey, Base64.NO_WRAP).let {
-                // Bitwarden uses raw masterKey bytes as password and raw password bytes as salt?
-                // Wait: Bitwarden spec: PBKDF2(password = masterKey (raw bytes as chars? No, in UTF-8/raw)):
-                // Standard Bitwarden: PBKDF2-SHA256(password = masterKey, salt = passwordBytes, iterations = 1, keyLen = 256)
-                // Java PBEKeySpec accepts CharArray, so for raw binary masterKey we pass ISO-8859-1 or implement PBKDF2-HMAC-SHA256 directly!
-                CharArray(0)
-            },
-            passwordBytes,
-            1,
-            256
-        )
-        spec.clearPassword()
-        // Implement RFC 2898 PBKDF2-HMAC-SHA256 directly on raw byte arrays so binary masterKey isn't corrupted by UTF-8 encoding!
+        // RFC 2898 PBKDF2-HMAC-SHA256 directly on raw masterKey bytes
         val derived = pbkdf2HmacSha256(masterKey, passwordBytes, 1, 32)
-        return Base64.encodeToString(derived, Base64.NO_WRAP)
+        return try {
+            Base64.encodeToString(derived, Base64.NO_WRAP)
+        } finally {
+            derived.fill(0)
+            passwordBytes.fill(0)
+        }
     }
 
     private fun pbkdf2HmacSha256(
@@ -136,11 +130,15 @@ object BitwardenCrypto {
         stretchedMasterKey: SymmetricKeys
     ): SymmetricKeys {
         val rawBytes = decryptToBytes(protectedKeyCipherString, stretchedMasterKey)
-        require(rawBytes.size == 64) { "La clave simétrica descifrada tiene un tamaño inesperado (${rawBytes.size} bytes)." }
-        return SymmetricKeys(
-            encKey = rawBytes.copyOfRange(0, 32),
-            macKey = rawBytes.copyOfRange(32, 64)
-        )
+        return try {
+            require(rawBytes.size == 64) { "La clave simétrica descifrada tiene un tamaño inesperado (${rawBytes.size} bytes)." }
+            SymmetricKeys(
+                encKey = rawBytes.copyOfRange(0, 32),
+                macKey = rawBytes.copyOfRange(32, 64)
+            )
+        } finally {
+            rawBytes.fill(0)
+        }
     }
 
     fun generateProtectedSymmetricKey(stretchedMasterKey: SymmetricKeys): Pair<String, SymmetricKeys> {
@@ -236,13 +234,90 @@ object BitwardenCrypto {
         if (encryptedCipherKey.isNullOrBlank()) return vaultKeys
         return try {
             val raw = decryptToBytes(encryptedCipherKey, vaultKeys)
-            if (raw.size == 64) {
-                SymmetricKeys(raw.copyOfRange(0, 32), raw.copyOfRange(32, 64))
-            } else {
-                vaultKeys
+            try {
+                if (raw.size == 64) {
+                    SymmetricKeys(raw.copyOfRange(0, 32), raw.copyOfRange(32, 64))
+                } else {
+                    vaultKeys
+                }
+            } finally {
+                raw.fill(0)
             }
         } catch (_: Exception) {
             vaultKeys
         }
+    }
+
+    fun generateAttachmentKey(cipherKeys: SymmetricKeys): Pair<String, SymmetricKeys> {
+        val raw = ByteArray(64)
+        secureRandom.nextBytes(raw)
+        val keys = SymmetricKeys(raw.copyOfRange(0, 32), raw.copyOfRange(32, 64))
+        val encryptedKey = encryptBytes(raw, cipherKeys)
+        raw.fill(0)
+        return encryptedKey to keys
+    }
+
+    fun resolveAttachmentKeys(encryptedAttachmentKey: String?, cipherKeys: SymmetricKeys): SymmetricKeys {
+        if (encryptedAttachmentKey.isNullOrBlank()) return cipherKeys
+        return try {
+            val raw = decryptToBytes(encryptedAttachmentKey, cipherKeys)
+            try {
+                if (raw.size == 64) {
+                    SymmetricKeys(raw.copyOfRange(0, 32), raw.copyOfRange(32, 64))
+                } else {
+                    cipherKeys
+                }
+            } finally {
+                raw.fill(0)
+            }
+        } catch (_: Exception) {
+            cipherKeys
+        }
+    }
+
+    /**
+     * Bitwarden binary attachment format (EncType 2 = AesCbc256_HmacSha256_B64):
+     * [0x02 (1 byte)] [IV (16 bytes)] [HMAC-SHA256(IV || ciphertext) (32 bytes)] [ciphertext]
+     */
+    fun encryptAttachmentBytes(plaintext: ByteArray, attachmentKeys: SymmetricKeys): ByteArray {
+        val iv = ByteArray(16)
+        secureRandom.nextBytes(iv)
+
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(attachmentKeys.encKey, "AES"), IvParameterSpec(iv))
+        val ct = cipher.doFinal(plaintext)
+
+        val hmac = Mac.getInstance("HmacSHA256")
+        hmac.init(SecretKeySpec(attachmentKeys.macKey, "HmacSHA256"))
+        hmac.update(iv)
+        hmac.update(ct)
+        val macBytes = hmac.doFinal()
+
+        return ByteArray(1 + 16 + 32 + ct.size).apply {
+            this[0] = 2.toByte()
+            System.arraycopy(iv, 0, this, 1, 16)
+            System.arraycopy(macBytes, 0, this, 17, 32)
+            System.arraycopy(ct, 0, this, 49, ct.size)
+        }
+    }
+
+    fun decryptAttachmentBytes(encryptedPayload: ByteArray, attachmentKeys: SymmetricKeys): ByteArray {
+        require(encryptedPayload.size > 49) { "Archivo adjunto cifrado inválido o vacío" }
+        val encType = encryptedPayload[0].toInt() and 0xFF
+        require(encType == 2) { "Tipo de cifrado de adjunto no soportado: $encType" }
+
+        val iv = encryptedPayload.copyOfRange(1, 17)
+        val macBytes = encryptedPayload.copyOfRange(17, 49)
+        val ct = encryptedPayload.copyOfRange(49, encryptedPayload.size)
+
+        val hmac = Mac.getInstance("HmacSHA256")
+        hmac.init(SecretKeySpec(attachmentKeys.macKey, "HmacSHA256"))
+        hmac.update(iv)
+        hmac.update(ct)
+        val expectedMac = hmac.doFinal()
+        if (!MessageDigest.isEqual(expectedMac, macBytes)) {
+            throw SecurityException("Error de verificación MAC al descifrar archivo adjunto")
+        }
+        return aesCbcDecrypt(ct, attachmentKeys.encKey, iv)
     }
 }

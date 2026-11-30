@@ -1,9 +1,10 @@
 package com.example
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -54,7 +55,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,11 +78,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.crypto.QrCodeHelper
+import com.example.crypto.ScannedQrPayload
 import com.example.crypto.TotpGenerator
 import com.example.data.model.AuthState
+import com.example.data.model.CipherType
+import com.example.data.model.LoginData
 import com.example.data.model.ServerSession
+import com.example.data.model.VaultCipher
+import com.example.data.model.WifiData
 import com.example.ui.MainViewModel
 import com.example.ui.components.ClipboardCountdownBanner
+import com.example.ui.components.QrScannerDialog
 import com.example.ui.screens.CipherDetailScreen
 import com.example.ui.screens.CipherEditorScreen
 import com.example.ui.screens.ConnectScreen
@@ -133,7 +143,7 @@ private val topTabs = listOf(
 private fun tabIndexOf(route: String?): Int =
     topTabs.indexOfFirst { it.route == route }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -141,6 +151,17 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = viewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val authState by viewModel.authState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(preferences.blockScreenshots) {
+                if (preferences.blockScreenshots) {
+                    window.setFlags(
+                        WindowManager.LayoutParams.FLAG_SECURE,
+                        WindowManager.LayoutParams.FLAG_SECURE
+                    )
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
@@ -161,6 +182,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 NodeWardenRoot(
                     authState = authState,
+                    biometricEnabled = preferences.biometricEnabled,
                     viewModel = viewModel
                 )
             }
@@ -171,6 +193,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NodeWardenRoot(
     authState: AuthState,
+    biometricEnabled: Boolean,
     viewModel: MainViewModel
 ) {
     val connectState by viewModel.connectState.collectAsStateWithLifecycle()
@@ -229,7 +252,9 @@ private fun NodeWardenRoot(
                         isUnlocking = isUnlocking,
                         errorMessage = unlockError,
                         onUnlock = viewModel::unlockVault,
-                        onSignOut = viewModel::signOut
+                        onSignOut = viewModel::signOut,
+                        biometricEnabled = biometricEnabled,
+                        onBiometricUnlock = viewModel::unlockWithBiometrics
                     )
                 }
 
@@ -261,9 +286,50 @@ private fun UnlockedAppShell(
     val healthReport by viewModel.healthReport.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val clipboardSecondsLeft by viewModel.clipboardSecondsLeft.collectAsStateWithLifecycle()
+    val editorPrefill by viewModel.editorPrefill.collectAsStateWithLifecycle()
+    val isAttachmentBusy by viewModel.isAttachmentBusy.collectAsStateWithLifecycle()
+    var showVaultQrScanner by remember { mutableStateOf(false) }
 
     val isTopLevelRoute = topTabs.any { it.route == currentRoute }
     val haptics = rememberHapticController()
+
+    if (showVaultQrScanner) {
+        QrScannerDialog(
+            title = "Escanear QR para guardar",
+            hint = "Escanea un QR Wi-Fi, un 2FA otpauth:// o texto",
+            onScanned = { raw ->
+                val prefill = when (val parsed = QrCodeHelper.parseScannedQr(raw)) {
+                    is ScannedQrPayload.Wifi -> VaultCipher(
+                        id = "",
+                        type = CipherType.WIFI,
+                        name = parsed.ssid.ifBlank { "Red Wi-Fi" },
+                        wifi = WifiData(
+                            ssid = parsed.ssid,
+                            password = parsed.password,
+                            securityType = parsed.securityType,
+                            hidden = parsed.hidden
+                        )
+                    )
+                    is ScannedQrPayload.Totp -> VaultCipher(
+                        id = "",
+                        type = CipherType.LOGIN,
+                        name = parsed.issuer.ifBlank { parsed.label }.ifBlank { "Cuenta 2FA" },
+                        login = LoginData(totp = parsed.secret)
+                    )
+                    is ScannedQrPayload.RawText -> VaultCipher(
+                        id = "",
+                        type = CipherType.SECURE_NOTE,
+                        name = "Nota escaneada",
+                        notes = parsed.text
+                    )
+                }
+                showVaultQrScanner = false
+                viewModel.setEditorPrefill(prefill)
+                navController.navigate(Routes.editor(null))
+            },
+            onDismiss = { showVaultQrScanner = false }
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -457,16 +523,24 @@ private fun UnlockedAppShell(
                                     onSync = viewModel::syncVault,
                                     onLock = viewModel::lockVault,
                                     onCreateNew = {
+                                        viewModel.clearEditorPrefill()
                                         navController.navigate(Routes.editor(null))
                                     },
                                     onEditCipher = { cipher ->
+                                        viewModel.clearEditorPrefill()
                                         navController.navigate(Routes.editor(cipher.id))
                                     },
                                     onToggleFavorite = viewModel::toggleFavorite,
                                     onSoftDelete = { id -> viewModel.softDeleteCipher(id) },
                                     onRestore = viewModel::restoreCipher,
                                     onHardDelete = { id -> viewModel.hardDeleteCipher(id) },
-                                    onCopyValue = viewModel::copySensitive
+                                    onCopyValue = viewModel::copySensitive,
+                                    onScanQrToCreate = { showVaultQrScanner = true },
+                                    isAttachmentBusy = isAttachmentBusy,
+                                    onUploadAttachment = viewModel::uploadAttachment,
+                                    onDownloadAttachment = viewModel::downloadAttachment,
+                                    onDeleteAttachment = viewModel::deleteAttachment,
+                                    onAttachmentFeedback = viewModel::notifyMessage
                                 )
                             }
 
@@ -540,7 +614,13 @@ private fun UnlockedAppShell(
                                     onClipboardTimeoutChange = viewModel::setClipboardTimeout,
                                     onShowFaviconsChange = viewModel::setShowFavicons,
                                     onCreateFolder = viewModel::createFolder,
-                                    onDeleteFolder = viewModel::deleteFolder
+                                    onDeleteFolder = viewModel::deleteFolder,
+                                    onBlockScreenshotsChange = viewModel::setBlockScreenshots,
+                                    onBiometricChange = viewModel::setBiometricUnlockEnabled,
+                                    onExportJson = viewModel::buildExportJson,
+                                    onExportCsv = viewModel::buildExportCsv,
+                                    onImportBackup = viewModel::importBackup,
+                                    onBackupFeedback = viewModel::notifyMessage
                                 )
                             }
 
@@ -575,7 +655,18 @@ private fun UnlockedAppShell(
                                                 navController.popBackStack()
                                             }
                                         },
-                                        onCopy = viewModel::copySensitive
+                                        onCopy = viewModel::copySensitive,
+                                        isAttachmentBusy = isAttachmentBusy,
+                                        onUploadAttachment = { fileName, bytes ->
+                                            viewModel.uploadAttachment(cipher.id, fileName, bytes)
+                                        },
+                                        onDownloadAttachment = { att, onDecrypted ->
+                                            viewModel.downloadAttachment(cipher.id, att, onDecrypted)
+                                        },
+                                        onDeleteAttachment = { attId ->
+                                            viewModel.deleteAttachment(cipher.id, attId)
+                                        },
+                                        onAttachmentFeedback = viewModel::notifyMessage
                                     )
                                 } else {
                                     LaunchedEffect(Unit) { navController.popBackStack() }
@@ -597,16 +688,31 @@ private fun UnlockedAppShell(
                                 popExitTransition = { modalPopExit() }
                             ) { backStackEntry ->
                                 val cipherId = backStackEntry.arguments?.getString("cipherId")
-                                val existing = viewModel.getCipherById(cipherId)
+                                val existing = vaultState.ciphers.firstOrNull { it.id == cipherId }
                                 CipherEditorScreen(
                                     existing = existing,
                                     folders = vaultState.folders,
-                                    onCancel = { navController.popBackStack() },
+                                    onCancel = {
+                                        viewModel.clearEditorPrefill()
+                                        navController.popBackStack()
+                                    },
                                     onSave = { updated, isNew ->
+                                        viewModel.clearEditorPrefill()
                                         viewModel.saveCipher(updated, isNew) {
                                             navController.popBackStack()
                                         }
-                                    }
+                                    },
+                                    prefill = if (existing == null) editorPrefill else null,
+                                    onSaveWithAttachments = { updated, isNew, pendingAttachments ->
+                                        viewModel.clearEditorPrefill()
+                                        viewModel.saveCipher(updated, isNew, pendingAttachments) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onDeleteExistingAttachment = existing?.let { target ->
+                                        { attId -> viewModel.deleteAttachment(target.id, attId) }
+                                    },
+                                    onAttachmentFeedback = viewModel::notifyMessage
                                 )
                             }
                         }

@@ -17,6 +17,17 @@ data class TotpSnapshot(
 
 object TotpGenerator {
 
+    fun isValidSecret(rawSecretOrUri: String): Boolean {
+        val trimmed = rawSecretOrUri.trim()
+        if (trimmed.isEmpty()) return false
+        val secret = if (trimmed.startsWith("otpauth://", ignoreCase = true)) {
+            runCatching { Uri.parse(trimmed).getQueryParameter("secret") }.getOrNull() ?: return false
+        } else {
+            trimmed
+        }
+        return isValidBase32(secret)
+    }
+
     fun generate(rawSecretOrUri: String, nowMs: Long = System.currentTimeMillis()): TotpSnapshot? {
         val trimmed = rawSecretOrUri.trim()
         if (trimmed.isEmpty()) return null
@@ -41,16 +52,21 @@ object TotpGenerator {
         val keyBytes = decodeBase32(secret) ?: return null
         if (keyBytes.isEmpty()) return null
 
+        val hash = try {
+            val epochSeconds = nowMs / 1000L
+            val counter = epochSeconds / period
+            val msg = ByteBuffer.allocate(8).putLong(counter).array()
+            val mac = Mac.getInstance(algorithm)
+            mac.init(SecretKeySpec(keyBytes, algorithm))
+            mac.doFinal(msg)
+        } finally {
+            keyBytes.fill(0)
+        }
+
         val epochSeconds = nowMs / 1000L
-        val counter = epochSeconds / period
         val elapsedInStep = (epochSeconds % period).toInt()
         val remaining = period - elapsedInStep
         val progress = remaining.toFloat() / period.toFloat()
-
-        val msg = ByteBuffer.allocate(8).putLong(counter).array()
-        val mac = Mac.getInstance(algorithm)
-        mac.init(SecretKeySpec(keyBytes, algorithm))
-        val hash = mac.doFinal(msg)
 
         val offset = hash.last().toInt() and 0x0F
         val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
@@ -69,6 +85,18 @@ object TotpGenerator {
             periodSeconds = period,
             progress = progress.coerceIn(0f, 1f)
         )
+    }
+
+    private fun isValidBase32(input: String): Boolean {
+        var count = 0
+        for (ch in input) {
+            when (ch) {
+                '=', ' ', '-' -> Unit
+                in 'A'..'Z', in 'a'..'z', in '2'..'7' -> count++
+                else -> return false
+            }
+        }
+        return count >= 2
     }
 
     private fun decodeBase32(input: String): ByteArray? {

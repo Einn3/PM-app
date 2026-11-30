@@ -49,8 +49,11 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreditCard
@@ -67,6 +70,7 @@ import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
@@ -126,6 +130,7 @@ import com.example.R
 import com.example.crypto.TotpGenerator
 import com.example.data.model.CipherType
 import com.example.data.model.ServerSession
+import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFilter
 import com.example.ui.VaultUiState
@@ -161,22 +166,19 @@ fun VaultScreen(
     onRestore: (String) -> Unit,
     onHardDelete: (String) -> Unit,
     onCopyValue: (String, String, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onScanQrToCreate: () -> Unit = {},
+    isAttachmentBusy: Boolean = false,
+    onUploadAttachment: (cipherId: String, fileName: String, bytes: ByteArray) -> Unit = { _, _, _ -> },
+    onDownloadAttachment: (cipherId: String, VaultAttachment, onDecrypted: (ByteArray) -> Unit) -> Unit = { _, _, _ -> },
+    onDeleteAttachment: (cipherId: String, attachmentId: String) -> Unit = { _, _ -> },
+    onAttachmentFeedback: (String) -> Unit = {}
 ) {
     val host = remember(session.serverUrl) {
         runCatching { URI(session.serverUrl).host ?: session.serverUrl }.getOrDefault(session.serverUrl)
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "syncSpin")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spinAngle"
-    )
+    val spinAngle = rememberSyncSpinAngle(isSyncing = state.isSyncing)
 
     val selectedCipher = remember(state.selectedCipherId, state.ciphers) {
         state.ciphers.firstOrNull { it.id == state.selectedCipherId }
@@ -198,7 +200,7 @@ fun VaultScreen(
                     session = session,
                     state = state,
                     showFavicons = showFavicons,
-                    spinAngle = if (state.isSyncing) spinAngle else 0f,
+                    spinAngle = spinAngle,
                     onSearchChange = onSearchChange,
                     onFilterChange = onFilterChange,
                     onFolderChange = onFolderChange,
@@ -212,6 +214,7 @@ fun VaultScreen(
                     onSoftDelete = onSoftDelete,
                     onRestore = onRestore,
                     onCopyValue = onCopyValue,
+                    onScanQrToCreate = onScanQrToCreate,
                     modifier = Modifier
                         .weight(0.45f)
                         .fillMaxHeight()
@@ -239,7 +242,18 @@ fun VaultScreen(
                                 onSoftDelete = { onSoftDelete(cipher.id) },
                                 onRestore = { onRestore(cipher.id) },
                                 onHardDelete = { onHardDelete(cipher.id) },
-                                onCopy = onCopyValue
+                                onCopy = onCopyValue,
+                                isAttachmentBusy = isAttachmentBusy,
+                                onUploadAttachment = { fileName, bytes ->
+                                    onUploadAttachment(cipher.id, fileName, bytes)
+                                },
+                                onDownloadAttachment = { att, onDecrypted ->
+                                    onDownloadAttachment(cipher.id, att, onDecrypted)
+                                },
+                                onDeleteAttachment = { attId ->
+                                    onDeleteAttachment(cipher.id, attId)
+                                },
+                                onAttachmentFeedback = onAttachmentFeedback
                             )
                         } else {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -258,7 +272,7 @@ fun VaultScreen(
                 session = session,
                 state = state,
                 showFavicons = showFavicons,
-                spinAngle = if (state.isSyncing) spinAngle else 0f,
+                spinAngle = spinAngle,
                 onSearchChange = onSearchChange,
                 onFilterChange = onFilterChange,
                 onFolderChange = onFolderChange,
@@ -272,6 +286,7 @@ fun VaultScreen(
                 onSoftDelete = onSoftDelete,
                 onRestore = onRestore,
                 onCopyValue = onCopyValue,
+                onScanQrToCreate = onScanQrToCreate,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -318,6 +333,7 @@ private fun VaultListPane(
     onSoftDelete: (String) -> Unit,
     onRestore: (String) -> Unit,
     onCopyValue: (String, String, Boolean) -> Unit,
+    onScanQrToCreate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var folderMenuExpanded by remember { mutableStateOf(false) }
@@ -391,6 +407,32 @@ private fun VaultListPane(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(end = 8.dp)
                 ) {
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        tooltip = { PlainTooltip { Text("Escanear QR") } },
+                        state = rememberTooltipState()
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = CircleShape
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    onScanQrToCreate()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vault_scan_qr_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCodeScanner,
+                                    contentDescription = "Escanear QR"
+                                )
+                            }
+                        }
+                    }
+
                     TooltipBox(
                         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
                         tooltip = { PlainTooltip { Text("Actualizar claves") } },
@@ -472,6 +514,63 @@ private fun VaultListPane(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !state.isOnline || state.pendingSyncCount > 0
+        ) {
+            val isOffline = !state.isOnline
+            val canTapSync = state.isOnline && state.pendingSyncCount > 0
+            Surface(
+                color = if (isOffline) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.tertiaryContainer
+                },
+                contentColor = if (isOffline) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onTertiaryContainer
+                },
+                shape = RoundedCornerShape(14.dp),
+                onClick = {
+                    if (canTapSync) {
+                        haptics.tap()
+                        onSync()
+                    }
+                },
+                enabled = canTapSync,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .testTag("offline_sync_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudQueue,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    val statusLabel = when {
+                        isOffline && state.pendingSyncCount > 0 ->
+                            "Sin conexión · ${state.pendingSyncCount} cambio(s) en cola local"
+                        isOffline ->
+                            "Sin conexión · trabajando desde caché cifrada"
+                        else ->
+                            "${state.pendingSyncCount} cambio(s) pendiente(s) · Toca para sincronizar"
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
@@ -978,9 +1077,10 @@ private fun VaultCipherCard(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHapticController()
-    val hasTotp = cipher.type == CipherType.LOGIN &&
-        !cipher.login?.totp.isNullOrBlank() &&
-        TotpGenerator.generate(cipher.login?.totp.orEmpty()) != null
+    val hasTotp = remember(cipher.id, cipher.login?.totp) {
+        cipher.type == CipherType.LOGIN &&
+            TotpGenerator.isValidSecret(cipher.login?.totp.orEmpty())
+    }
 
     val hasQuickSecret = when (cipher.type) {
         CipherType.LOGIN -> !cipher.login?.password.isNullOrEmpty()
@@ -1059,6 +1159,14 @@ private fun VaultCipherCard(
                             contentDescription = "Favorito",
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (cipher.attachments.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.AttachFile,
+                            contentDescription = "Tiene archivos adjuntos",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -1478,3 +1586,20 @@ private fun primaryCopyForCipher(cipher: VaultCipher): Triple<String, String, Bo
         if (num.isNotBlank()) Triple("Documento", num, true) else null
     }
 }
+
+@Composable
+private fun rememberSyncSpinAngle(isSyncing: Boolean): Float {
+    if (!isSyncing) return 0f
+    val infiniteTransition = rememberInfiniteTransition(label = "syncSpin")
+    val angle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spinAngle"
+    )
+    return angle
+}
+

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
@@ -71,6 +72,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.crypto.PasswordGenerator
+import com.example.crypto.QrCodeHelper
+import com.example.crypto.ScannedQrPayload
 import com.example.crypto.SshKeyAlgorithm
 import com.example.crypto.SshKeyGenerator
 import com.example.data.model.ApiCredentialData
@@ -84,11 +87,14 @@ import com.example.data.model.DocumentData
 import com.example.data.model.IdentityData
 import com.example.data.model.LicenseData
 import com.example.data.model.LoginData
+import com.example.data.model.PendingAttachment
 import com.example.data.model.SshKeyData
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFolder
 import com.example.data.model.WifiData
+import com.example.ui.components.EditorAttachmentsSection
 import com.example.ui.components.PasswordStrengthMeter
+import com.example.ui.components.QrScannerDialog
 import com.example.ui.theme.M3Transitions
 import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.theme.rememberHapticController
@@ -100,102 +106,144 @@ fun CipherEditorScreen(
     folders: List<VaultFolder>,
     onCancel: () -> Unit,
     onSave: (VaultCipher, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    prefill: VaultCipher? = null,
+    onSaveWithAttachments: ((VaultCipher, Boolean, List<PendingAttachment>) -> Unit)? = null,
+    onDeleteExistingAttachment: ((String) -> Unit)? = null,
+    onAttachmentFeedback: (String) -> Unit = {}
 ) {
     val isNew = existing == null
-    var type by remember { mutableStateOf(existing?.type ?: CipherType.LOGIN) }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var folderId by remember { mutableStateOf(existing?.folderId) }
-    var favorite by remember { mutableStateOf(existing?.favorite ?: false) }
-    var notes by remember { mutableStateOf(existing?.notes.orEmpty()) }
+    val seed = existing ?: prefill
+    var type by remember { mutableStateOf(seed?.type ?: CipherType.LOGIN) }
+    var name by remember { mutableStateOf(seed?.name.orEmpty()) }
+    var folderId by remember { mutableStateOf(seed?.folderId) }
+    var favorite by remember { mutableStateOf(seed?.favorite ?: false) }
+    var notes by remember { mutableStateOf(seed?.notes.orEmpty()) }
 
-    var username by remember { mutableStateOf(existing?.login?.username.orEmpty()) }
-    var password by remember { mutableStateOf(existing?.login?.password.orEmpty()) }
-    var totp by remember { mutableStateOf(existing?.login?.totp.orEmpty()) }
+    var username by remember { mutableStateOf(seed?.login?.username.orEmpty()) }
+    var password by remember { mutableStateOf(seed?.login?.password.orEmpty()) }
+    var totp by remember { mutableStateOf(seed?.login?.totp.orEmpty()) }
     var showPassword by remember { mutableStateOf(false) }
     val uris = remember {
         mutableStateListOf<String>().apply {
-            val initial = existing?.login?.uris?.map { it.uri }.orEmpty()
+            val initial = seed?.login?.uris?.map { it.uri }.orEmpty()
             if (initial.isEmpty()) add("") else addAll(initial)
         }
     }
 
-    var cardholder by remember { mutableStateOf(existing?.card?.cardholderName.orEmpty()) }
-    var cardBrand by remember { mutableStateOf(existing?.card?.brand.orEmpty()) }
-    var cardNumber by remember { mutableStateOf(existing?.card?.number.orEmpty()) }
-    var expMonth by remember { mutableStateOf(existing?.card?.expMonth.orEmpty()) }
-    var expYear by remember { mutableStateOf(existing?.card?.expYear.orEmpty()) }
-    var cardCvv by remember { mutableStateOf(existing?.card?.code.orEmpty()) }
+    var cardholder by remember { mutableStateOf(seed?.card?.cardholderName.orEmpty()) }
+    var cardBrand by remember { mutableStateOf(seed?.card?.brand.orEmpty()) }
+    var cardNumber by remember { mutableStateOf(seed?.card?.number.orEmpty()) }
+    var expMonth by remember { mutableStateOf(seed?.card?.expMonth.orEmpty()) }
+    var expYear by remember { mutableStateOf(seed?.card?.expYear.orEmpty()) }
+    var cardCvv by remember { mutableStateOf(seed?.card?.code.orEmpty()) }
 
-    var idFirstName by remember { mutableStateOf(existing?.identity?.firstName.orEmpty()) }
-    var idLastName by remember { mutableStateOf(existing?.identity?.lastName.orEmpty()) }
-    var idEmail by remember { mutableStateOf(existing?.identity?.email.orEmpty()) }
-    var idPhone by remember { mutableStateOf(existing?.identity?.phone.orEmpty()) }
-    var idCompany by remember { mutableStateOf(existing?.identity?.company.orEmpty()) }
-    var idAddress by remember { mutableStateOf(existing?.identity?.address1.orEmpty()) }
-    var idCity by remember { mutableStateOf(existing?.identity?.city.orEmpty()) }
+    var idFirstName by remember { mutableStateOf(seed?.identity?.firstName.orEmpty()) }
+    var idLastName by remember { mutableStateOf(seed?.identity?.lastName.orEmpty()) }
+    var idEmail by remember { mutableStateOf(seed?.identity?.email.orEmpty()) }
+    var idPhone by remember { mutableStateOf(seed?.identity?.phone.orEmpty()) }
+    var idCompany by remember { mutableStateOf(seed?.identity?.company.orEmpty()) }
+    var idAddress by remember { mutableStateOf(seed?.identity?.address1.orEmpty()) }
+    var idCity by remember { mutableStateOf(seed?.identity?.city.orEmpty()) }
 
     // SSH Key state
-    var sshPublicKey by remember { mutableStateOf(existing?.sshKey?.publicKey.orEmpty()) }
-    var sshPrivateKey by remember { mutableStateOf(existing?.sshKey?.privateKey.orEmpty()) }
-    var sshFingerprint by remember { mutableStateOf(existing?.sshKey?.keyFingerprint.orEmpty()) }
+    var sshPublicKey by remember { mutableStateOf(seed?.sshKey?.publicKey.orEmpty()) }
+    var sshPrivateKey by remember { mutableStateOf(seed?.sshKey?.privateKey.orEmpty()) }
+    var sshFingerprint by remember { mutableStateOf(seed?.sshKey?.keyFingerprint.orEmpty()) }
     var showSshPrivate by remember { mutableStateOf(false) }
     var sshAlgorithm by remember { mutableStateOf(SshKeyAlgorithm.ECDSA_P256) }
 
     // Wi-Fi state
-    var wifiSsid by remember { mutableStateOf(existing?.wifi?.ssid.orEmpty()) }
-    var wifiPassword by remember { mutableStateOf(existing?.wifi?.password.orEmpty()) }
-    var wifiSecurity by remember { mutableStateOf(existing?.wifi?.securityType?.ifBlank { "WPA2/WPA3" } ?: "WPA2/WPA3") }
-    var wifiHidden by remember { mutableStateOf(existing?.wifi?.hidden ?: false) }
+    var wifiSsid by remember { mutableStateOf(seed?.wifi?.ssid.orEmpty()) }
+    var wifiPassword by remember { mutableStateOf(seed?.wifi?.password.orEmpty()) }
+    var wifiSecurity by remember { mutableStateOf(seed?.wifi?.securityType?.ifBlank { "WPA2/WPA3" } ?: "WPA2/WPA3") }
+    var wifiHidden by remember { mutableStateOf(seed?.wifi?.hidden ?: false) }
     var showWifiPassword by remember { mutableStateOf(false) }
 
     // API Key state
-    var apiProvider by remember { mutableStateOf(existing?.apiCredential?.provider.orEmpty()) }
-    var apiKey by remember { mutableStateOf(existing?.apiCredential?.apiKey.orEmpty()) }
-    var apiSecret by remember { mutableStateOf(existing?.apiCredential?.apiSecret.orEmpty()) }
-    var apiEndpoint by remember { mutableStateOf(existing?.apiCredential?.endpoint.orEmpty()) }
-    var apiEnv by remember { mutableStateOf(existing?.apiCredential?.environment?.ifBlank { "Producción" } ?: "Producción") }
+    var apiProvider by remember { mutableStateOf(seed?.apiCredential?.provider.orEmpty()) }
+    var apiKey by remember { mutableStateOf(seed?.apiCredential?.apiKey.orEmpty()) }
+    var apiSecret by remember { mutableStateOf(seed?.apiCredential?.apiSecret.orEmpty()) }
+    var apiEndpoint by remember { mutableStateOf(seed?.apiCredential?.endpoint.orEmpty()) }
+    var apiEnv by remember { mutableStateOf(seed?.apiCredential?.environment?.ifBlank { "Producción" } ?: "Producción") }
     var showApiKey by remember { mutableStateOf(false) }
 
     // Database state
-    var dbEngine by remember { mutableStateOf(existing?.database?.engine?.ifBlank { "PostgreSQL" } ?: "PostgreSQL") }
-    var dbHost by remember { mutableStateOf(existing?.database?.host.orEmpty()) }
-    var dbPort by remember { mutableStateOf(existing?.database?.port.orEmpty()) }
-    var dbName by remember { mutableStateOf(existing?.database?.databaseName.orEmpty()) }
-    var dbUser by remember { mutableStateOf(existing?.database?.username.orEmpty()) }
-    var dbPassword by remember { mutableStateOf(existing?.database?.password.orEmpty()) }
+    var dbEngine by remember { mutableStateOf(seed?.database?.engine?.ifBlank { "PostgreSQL" } ?: "PostgreSQL") }
+    var dbHost by remember { mutableStateOf(seed?.database?.host.orEmpty()) }
+    var dbPort by remember { mutableStateOf(seed?.database?.port.orEmpty()) }
+    var dbName by remember { mutableStateOf(seed?.database?.databaseName.orEmpty()) }
+    var dbUser by remember { mutableStateOf(seed?.database?.username.orEmpty()) }
+    var dbPassword by remember { mutableStateOf(seed?.database?.password.orEmpty()) }
     var showDbPassword by remember { mutableStateOf(false) }
 
     // Software License state
-    var licKey by remember { mutableStateOf(existing?.license?.licenseKey.orEmpty()) }
-    var licRegisteredTo by remember { mutableStateOf(existing?.license?.registeredTo.orEmpty()) }
-    var licVersion by remember { mutableStateOf(existing?.license?.version.orEmpty()) }
-    var licExpires by remember { mutableStateOf(existing?.license?.expiresOn.orEmpty()) }
-    var licWebsite by remember { mutableStateOf(existing?.license?.website.orEmpty()) }
+    var licKey by remember { mutableStateOf(seed?.license?.licenseKey.orEmpty()) }
+    var licRegisteredTo by remember { mutableStateOf(seed?.license?.registeredTo.orEmpty()) }
+    var licVersion by remember { mutableStateOf(seed?.license?.version.orEmpty()) }
+    var licExpires by remember { mutableStateOf(seed?.license?.expiresOn.orEmpty()) }
+    var licWebsite by remember { mutableStateOf(seed?.license?.website.orEmpty()) }
 
     // Crypto Wallet state
-    var cryptoNetwork by remember { mutableStateOf(existing?.cryptoWallet?.network.orEmpty()) }
-    var cryptoAddress by remember { mutableStateOf(existing?.cryptoWallet?.walletAddress.orEmpty()) }
-    var cryptoSeed by remember { mutableStateOf(existing?.cryptoWallet?.seedPhrase.orEmpty()) }
-    var cryptoPrivOrPin by remember { mutableStateOf(existing?.cryptoWallet?.privateKeyOrPin.orEmpty()) }
+    var cryptoNetwork by remember { mutableStateOf(seed?.cryptoWallet?.network.orEmpty()) }
+    var cryptoAddress by remember { mutableStateOf(seed?.cryptoWallet?.walletAddress.orEmpty()) }
+    var cryptoSeed by remember { mutableStateOf(seed?.cryptoWallet?.seedPhrase.orEmpty()) }
+    var cryptoPrivOrPin by remember { mutableStateOf(seed?.cryptoWallet?.privateKeyOrPin.orEmpty()) }
     var showCryptoSecrets by remember { mutableStateOf(false) }
 
     // Document state
-    var docType by remember { mutableStateOf(existing?.document?.documentType?.ifBlank { "Pasaporte" } ?: "Pasaporte") }
-    var docNumber by remember { mutableStateOf(existing?.document?.documentNumber.orEmpty()) }
-    var docCountry by remember { mutableStateOf(existing?.document?.issuingCountry.orEmpty()) }
-    var docIssue by remember { mutableStateOf(existing?.document?.issueDate.orEmpty()) }
-    var docExpiry by remember { mutableStateOf(existing?.document?.expiryDate.orEmpty()) }
+    var docType by remember { mutableStateOf(seed?.document?.documentType?.ifBlank { "Pasaporte" } ?: "Pasaporte") }
+    var docNumber by remember { mutableStateOf(seed?.document?.documentNumber.orEmpty()) }
+    var docCountry by remember { mutableStateOf(seed?.document?.issuingCountry.orEmpty()) }
+    var docIssue by remember { mutableStateOf(seed?.document?.issueDate.orEmpty()) }
+    var docExpiry by remember { mutableStateOf(seed?.document?.expiryDate.orEmpty()) }
 
     val customFields = remember {
         mutableStateListOf<CustomField>().apply {
-            addAll(existing?.fields.orEmpty())
+            addAll(seed?.fields.orEmpty())
         }
     }
+    val pendingAttachments = remember { mutableStateListOf<PendingAttachment>() }
 
     var folderDropdownExpanded by remember { mutableStateOf(false) }
+    var qrScanTarget by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
     val haptics = rememberHapticController()
+
+    if (qrScanTarget != null) {
+        val target = qrScanTarget!!
+        QrScannerDialog(
+            title = if (target == "WIFI") "Escanear QR de Wi-Fi" else "Escanear QR 2FA",
+            hint = if (target == "WIFI") {
+                "Escanea el QR de tu router o teléfono para rellenar la red automáticamente."
+            } else {
+                "Escanea el QR otpauth:// de tu servicio para añadir el código temporal."
+            },
+            onScanned = { raw ->
+                when (val parsed = QrCodeHelper.parseScannedQr(raw)) {
+                    is ScannedQrPayload.Wifi -> {
+                        wifiSsid = parsed.ssid
+                        wifiPassword = parsed.password
+                        wifiSecurity = parsed.securityType
+                        wifiHidden = parsed.hidden
+                        if (name.isBlank()) name = parsed.ssid
+                    }
+                    is ScannedQrPayload.Totp -> {
+                        totp = parsed.secret
+                        if (name.isBlank()) {
+                            name = parsed.issuer.ifBlank { parsed.label }
+                        }
+                    }
+                    is ScannedQrPayload.RawText -> {
+                        if (target == "TOTP") totp = parsed.text
+                        else if (wifiSsid.isBlank()) wifiSsid = parsed.text
+                    }
+                }
+                qrScanTarget = null
+            },
+            onDismiss = { qrScanTarget = null }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -336,9 +384,14 @@ fun CipherEditorScreen(
                                 expiryDate = docExpiry.trim()
                             )
                         } else null,
-                        fields = customFields.toList()
+                        fields = customFields.toList(),
+                        attachments = existing?.attachments.orEmpty()
                     )
-                    onSave(result, isNew)
+                    if (onSaveWithAttachments != null) {
+                        onSaveWithAttachments(result, isNew, pendingAttachments.toList())
+                    } else {
+                        onSave(result, isNew)
+                    }
                 },
                 enabled = name.isNotBlank(),
                 shape = CircleShape,
@@ -573,6 +626,17 @@ fun CipherEditorScreen(
                                         onValueChange = { totp = it },
                                         label = { Text("Código 2FA (opcional)") },
                                         placeholder = { Text("JBSWY3DPEHPK3PXP") },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.tap()
+                                                    qrScanTarget = "TOTP"
+                                                },
+                                                modifier = Modifier.testTag("editor_scan_totp_qr_button")
+                                            ) {
+                                                Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Escanear QR 2FA")
+                                            }
+                                        },
                                         singleLine = true,
                                         shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier.fillMaxWidth()
@@ -864,6 +928,20 @@ fun CipherEditorScreen(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            qrScanTarget = "WIFI"
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("editor_scan_wifi_qr_button")
+                                    ) {
+                                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Escanear QR de red Wi-Fi")
+                                    }
                                     OutlinedTextField(
                                         value = wifiSsid,
                                         onValueChange = { wifiSsid = it },
@@ -1380,6 +1458,17 @@ fun CipherEditorScreen(
                         }
                     }
                 }
+
+                EditorAttachmentsSection(
+                    existingAttachments = existing?.attachments.orEmpty(),
+                    pendingAttachments = pendingAttachments,
+                    onAddPending = { pendingAttachments.add(it) },
+                    onRemovePending = { idx ->
+                        if (idx in pendingAttachments.indices) pendingAttachments.removeAt(idx)
+                    },
+                    onDeleteExisting = onDeleteExistingAttachment,
+                    onFeedback = onAttachmentFeedback
+                )
 
                 Spacer(modifier = Modifier.height(24.dp))
             }

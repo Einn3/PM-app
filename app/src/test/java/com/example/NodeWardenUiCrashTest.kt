@@ -16,6 +16,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -303,10 +304,18 @@ class NodeWardenUiCrashTest {
             showEditor = false
             composeRule.waitForIdle()
             composeRule.onNodeWithText(targets[i].name).assertIsDisplayed()
+            if (targets[i].attachments.isNotEmpty()) {
+                composeRule.onNodeWithText(targets[i].attachments.first().fileName)
+                    .performScrollTo()
+                    .assertIsDisplayed()
+            }
 
             showEditor = true
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("editor_name_input").assertIsDisplayed()
+            composeRule.onNodeWithTag("editor_add_attachment_button")
+                .performScrollTo()
+                .assertIsDisplayed()
         }
     }
 }

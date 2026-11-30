@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.crypto.PasswordAnalysis
@@ -17,13 +18,19 @@ import com.example.data.local.VaultDatabase
 import com.example.data.model.AuthState
 import com.example.data.model.AutoLockOption
 import com.example.data.model.ClipboardTimeoutOption
+import com.example.data.model.PendingAttachment
 import com.example.data.model.ThemeMode
+import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFilter
 import com.example.data.model.VaultFolder
 import com.example.data.model.VaultHealthReport
 import com.example.data.repository.LoginOutcome
 import com.example.data.repository.VaultRepository
+import com.example.network.NetworkMonitor
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -32,12 +39,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ConnectUiState(
     val serverUrl: String = "https://",
     val email: String = "",
@@ -50,6 +61,7 @@ data class ConnectUiState(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class GeneratorUiState(
     val isPassphrase: Boolean = false,
     val length: Int = 20,
@@ -67,6 +79,7 @@ data class GeneratorUiState(
     val history: List<String> = emptyList()
 )
 
+@Immutable
 data class VaultUiState(
     val ciphers: List<VaultCipher> = emptyList(),
     val filteredCiphers: List<VaultCipher> = emptyList(),
@@ -77,14 +90,20 @@ data class VaultUiState(
     val selectedCipherId: String? = null,
     val isSyncing: Boolean = false,
     val totalActiveCount: Int = 0,
-    val trashCount: Int = 0
+    val trashCount: Int = 0,
+    val isOnline: Boolean = true,
+    val pendingSyncCount: Int = 0
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val networkMonitor = NetworkMonitor(application)
+
     private val repository = VaultRepository(
         vaultDao = VaultDatabase.getInstance(application).vaultDao(),
-        sessionPreferences = SessionPreferences(application)
+        sessionPreferences = SessionPreferences(application),
+        attachmentsDir = File(application.filesDir, "attachments_enc"),
+        networkMonitor = networkMonitor
     )
 
     val authState: StateFlow<AuthState> = repository.authState
@@ -109,15 +128,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedFolderId = MutableStateFlow<String?>(null)
     private val _selectedCipherId = MutableStateFlow<String?>(null)
     private val _isSyncing = MutableStateFlow(false)
+    private val _isAttachmentBusy = MutableStateFlow(false)
+    val isAttachmentBusy: StateFlow<Boolean> = _isAttachmentBusy.asStateFlow()
+    private val _isForeground = MutableStateFlow(true)
+    private val _editorPrefill = MutableStateFlow<VaultCipher?>(null)
+    val editorPrefill: StateFlow<VaultCipher?> = _editorPrefill.asStateFlow()
+
+    @OptIn(FlowPreview::class)
+    private val debouncedSearchQuery = _searchQuery
+        .debounce { query -> if (query.isBlank()) 0L else 110L }
 
     val vaultState: StateFlow<VaultUiState> = combine(
         repository.ciphers,
         repository.folders,
-        _searchQuery,
+        debouncedSearchQuery,
         _selectedFilter,
         _selectedFolderId,
         _selectedCipherId,
-        _isSyncing
+        _isSyncing,
+        repository.isOnline,
+        repository.pendingSyncCount
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val allCiphers = values[0] as List<VaultCipher>
@@ -128,6 +158,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val folderId = values[4] as String?
         val selectedId = values[5] as String?
         val syncing = values[6] as Boolean
+        val online = values[7] as Boolean
+        val pendingCount = values[8] as Int
 
         val active = allCiphers.filter { !it.isDeleted }
         val trash = allCiphers.filter { it.isDeleted }
@@ -155,22 +187,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             baseList
         }
 
-        val q = query.trim().lowercase()
+        val q = query.trim()
         val searched = if (q.isEmpty()) {
             folderFiltered
         } else {
             folderFiltered.filter { item ->
-                item.name.lowercase().contains(q) ||
-                    item.type.label.lowercase().contains(q) ||
-                    item.primarySubtitle.lowercase().contains(q) ||
-                    (item.primaryDomain?.lowercase()?.contains(q) == true) ||
-                    (item.sshKey?.keyFingerprint?.lowercase()?.contains(q) == true) ||
-                    (item.wifi?.ssid?.lowercase()?.contains(q) == true) ||
-                    (item.apiCredential?.provider?.lowercase()?.contains(q) == true) ||
-                    (item.database?.host?.lowercase()?.contains(q) == true) ||
-                    (item.cryptoWallet?.network?.lowercase()?.contains(q) == true) ||
-                    (item.document?.documentNumber?.lowercase()?.contains(q) == true) ||
-                    item.notes.lowercase().contains(q)
+                item.name.contains(q, ignoreCase = true) ||
+                    item.type.label.contains(q, ignoreCase = true) ||
+                    item.primarySubtitle.contains(q, ignoreCase = true) ||
+                    (item.primaryDomain?.contains(q, ignoreCase = true) == true) ||
+                    (item.sshKey?.keyFingerprint?.contains(q, ignoreCase = true) == true) ||
+                    (item.wifi?.ssid?.contains(q, ignoreCase = true) == true) ||
+                    (item.apiCredential?.provider?.contains(q, ignoreCase = true) == true) ||
+                    (item.database?.host?.contains(q, ignoreCase = true) == true) ||
+                    (item.cryptoWallet?.network?.contains(q, ignoreCase = true) == true) ||
+                    (item.document?.documentNumber?.contains(q, ignoreCase = true) == true) ||
+                    item.notes.contains(q, ignoreCase = true)
             }
         }.sortedWith(compareByDescending<VaultCipher> { it.favorite }.thenBy { it.name.lowercase() })
 
@@ -178,22 +210,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ciphers = allCiphers,
             filteredCiphers = searched,
             folders = folders,
-            searchQuery = query,
+            searchQuery = _searchQuery.value,
             selectedFilter = filter,
             selectedFolderId = folderId,
             selectedCipherId = selectedId,
             isSyncing = syncing,
             totalActiveCount = active.size,
-            trashCount = trash.size
+            trashCount = trash.size,
+            isOnline = online,
+            pendingSyncCount = pendingCount
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = VaultUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = VaultUiState()
+        )
 
     val healthReport: StateFlow<VaultHealthReport> = repository.ciphers
         .map { repository.computeHealthReport(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -220,6 +257,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.initialize()
         }
+        viewModelScope.launch {
+            combine(
+                repository.isOnline,
+                _isForeground,
+                repository.authState,
+                repository.pendingSyncCount
+            ) { online, foreground, auth, pending ->
+                listOf(online, foreground, auth, pending)
+            }.collectLatest { values ->
+                val online = values[0] as Boolean
+                val foreground = values[1] as Boolean
+                val auth = values[2] as AuthState
+                val pending = values[3] as Int
+                if (online && foreground && auth is AuthState.Unlocked && !auth.session.isDemoMode && pending > 0 && !_isSyncing.value) {
+                    delay(1200L)
+                    if (!_isSyncing.value && repository.isOnline.value && _isForeground.value) {
+                        _isSyncing.value = true
+                        repository.syncVault().onSuccess {
+                            _snackbarMessages.tryEmit("Cambios pendientes sincronizados ($pending)")
+                        }
+                        _isSyncing.value = false
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        networkMonitor.dispose()
+        super.onCleared()
     }
 
     fun updateServerUrl(url: String) {
@@ -322,6 +389,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun unlockWithBiometrics() {
+        if (_isUnlocking.value) return
+        viewModelScope.launch {
+            _isUnlocking.value = true
+            _unlockError.value = null
+            repository.unlockWithBiometrics().onSuccess {
+                _isUnlocking.value = false
+            }.onFailure { err ->
+                _isUnlocking.value = false
+                _unlockError.value = err.message ?: "No se pudo desbloquear con biometría"
+            }
+        }
+    }
+
     fun lockVault() {
         _selectedCipherId.value = null
         repository.lockVault()
@@ -336,10 +417,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppPaused() {
+        _isForeground.value = false
         lastBackgroundTimestampMs = System.currentTimeMillis()
     }
 
     fun onAppResumed() {
+        _isForeground.value = true
         if (lastBackgroundTimestampMs == 0L) return
         val timeoutMin = preferences.value.autoLock.minutes
         if (timeoutMin > 0 && authState.value is AuthState.Unlocked) {
@@ -388,14 +471,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return vaultState.value.ciphers.firstOrNull { it.id == cipherId }
     }
 
-    fun saveCipher(cipher: VaultCipher, isNew: Boolean, onSaved: (VaultCipher) -> Unit = {}) {
+    fun setEditorPrefill(cipher: VaultCipher?) {
+        _editorPrefill.value = cipher
+    }
+
+    fun clearEditorPrefill() {
+        _editorPrefill.value = null
+    }
+
+    fun saveCipher(
+        cipher: VaultCipher,
+        isNew: Boolean,
+        pendingAttachments: List<PendingAttachment> = emptyList(),
+        onSaved: (VaultCipher) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            repository.saveCipher(cipher, isNew).onSuccess { saved ->
-                _selectedCipherId.value = saved.id
-                _snackbarMessages.tryEmit(if (isNew) "Credencial guardada y cifrada" else "Cambios guardados")
-                onSaved(saved)
-            }.onFailure { err ->
-                _snackbarMessages.tryEmit(err.message ?: "Error al guardar credencial")
+            if (pendingAttachments.isNotEmpty()) _isAttachmentBusy.value = true
+            try {
+                repository.saveCipher(cipher, isNew).onSuccess { saved ->
+                    var current = saved
+                    var failedAttachments = 0
+                    for (att in pendingAttachments) {
+                        repository.uploadAttachment(current.id, att.fileName, att.bytes)
+                            .onSuccess { updated -> current = updated }
+                            .onFailure { failedAttachments++ }
+                    }
+                    _selectedCipherId.value = current.id
+                    val savedOffline = !repository.isOnline.value || current.id.startsWith("local-")
+                    val msg = when {
+                        savedOffline && pendingAttachments.isEmpty() ->
+                            "Guardado sin conexión · se sincronizará al volver"
+                        pendingAttachments.isEmpty() ->
+                            if (isNew) "Credencial guardada y cifrada" else "Cambios guardados"
+                        failedAttachments == 0 ->
+                            "Guardado con ${pendingAttachments.size} ${if (pendingAttachments.size == 1) "adjunto cifrado" else "adjuntos cifrados"}"
+                        else ->
+                            "Guardado, pero $failedAttachments adjunto(s) no se pudieron subir"
+                    }
+                    _snackbarMessages.tryEmit(msg)
+                    onSaved(current)
+                }.onFailure { err ->
+                    _snackbarMessages.tryEmit(err.message ?: "Error al guardar credencial")
+                }
+            } finally {
+                _isAttachmentBusy.value = false
+            }
+        }
+    }
+
+    fun uploadAttachment(cipherId: String, fileName: String, bytes: ByteArray) {
+        if (_isAttachmentBusy.value) return
+        viewModelScope.launch {
+            _isAttachmentBusy.value = true
+            try {
+                repository.uploadAttachment(cipherId, fileName, bytes).onSuccess {
+                    _snackbarMessages.tryEmit("Archivo \"$fileName\" cifrado y adjuntado")
+                }.onFailure { err ->
+                    _snackbarMessages.tryEmit(err.message ?: "No se pudo adjuntar el archivo")
+                }
+            } finally {
+                _isAttachmentBusy.value = false
+            }
+        }
+    }
+
+    fun downloadAttachment(
+        cipherId: String,
+        attachment: VaultAttachment,
+        onDecrypted: (ByteArray) -> Unit
+    ) {
+        if (_isAttachmentBusy.value) return
+        viewModelScope.launch {
+            _isAttachmentBusy.value = true
+            try {
+                repository.downloadAttachmentBytes(cipherId, attachment).onSuccess { bytes ->
+                    onDecrypted(bytes)
+                }.onFailure { err ->
+                    _snackbarMessages.tryEmit(err.message ?: "No se pudo descargar el adjunto")
+                }
+            } finally {
+                _isAttachmentBusy.value = false
+            }
+        }
+    }
+
+    fun deleteAttachment(cipherId: String, attachmentId: String) {
+        if (_isAttachmentBusy.value) return
+        viewModelScope.launch {
+            _isAttachmentBusy.value = true
+            try {
+                repository.deleteAttachment(cipherId, attachmentId).onSuccess {
+                    _snackbarMessages.tryEmit("Archivo adjunto eliminado")
+                }.onFailure { err ->
+                    _snackbarMessages.tryEmit(err.message ?: "No se pudo eliminar el adjunto")
+                }
+            } finally {
+                _isAttachmentBusy.value = false
             }
         }
     }
@@ -573,5 +744,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowFavicons(enabled: Boolean) {
         viewModelScope.launch { repository.setShowFavicons(enabled) }
+    }
+
+    fun setBlockScreenshots(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBlockScreenshots(enabled)
+            _snackbarMessages.tryEmit(
+                if (enabled) "Capturas de pantalla bloqueadas" else "Capturas de pantalla permitidas"
+            )
+        }
+    }
+
+    fun setBiometricUnlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBiometricUnlockEnabled(enabled).onSuccess {
+                _snackbarMessages.tryEmit(
+                    if (enabled) "Desbloqueo biométrico activado" else "Desbloqueo biométrico desactivado"
+                )
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "No se pudo configurar la biometría")
+            }
+        }
+    }
+
+    fun buildExportJson(): String = repository.exportVaultJson()
+
+    fun buildExportCsv(): String = repository.exportVaultCsv()
+
+    fun notifyMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
+    }
+
+    fun importBackup(rawText: String) {
+        viewModelScope.launch {
+            repository.importVaultBackup(rawText).onSuccess { summary ->
+                val foldersPart = if (summary.createdFolders > 0) {
+                    " y ${summary.createdFolders} carpetas"
+                } else ""
+                _snackbarMessages.tryEmit("Importados ${summary.importedItems} elementos$foldersPart")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "No se pudo importar el respaldo")
+            }
+        }
     }
 }
