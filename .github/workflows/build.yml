@@ -18,3 +18,14 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
+      - name: Keystore de prueba (solo para probar rendimiento)
+        run: keytool -genkey -v -keystore my-upload-key.jks -storepass test1234 -alias upload -keypass test1234 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test"
+      - run: gradle assembleRelease --no-configuration-cache
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: test1234
+          KEY_PASSWORD: test1234
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-test
+          path: app/build/outputs/apk/release/*.apk
