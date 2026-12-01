@@ -90,6 +90,7 @@ import com.example.data.model.WifiData
 import com.example.ui.MainViewModel
 import com.example.ui.components.ClipboardCountdownBanner
 import com.example.ui.components.QrScannerDialog
+import com.example.ui.screens.ActivityLogScreen
 import com.example.ui.screens.CipherDetailScreen
 import com.example.ui.screens.CipherEditorScreen
 import com.example.ui.screens.ConnectScreen
@@ -117,6 +118,7 @@ private object Routes {
     const val GENERATOR = "generator"
     const val HEALTH = "health"
     const val SETTINGS = "settings"
+    const val ACTIVITY_LOG = "activity_log"
     const val DETAIL = "detail/{cipherId}"
     const val EDITOR = "editor?cipherId={cipherId}"
 
@@ -284,6 +286,7 @@ private fun UnlockedAppShell(
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val generatorState by viewModel.generatorState.collectAsStateWithLifecycle()
     val healthReport by viewModel.healthReport.collectAsStateWithLifecycle()
+    val activityLogs by viewModel.activityLogs.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val clipboardSecondsLeft by viewModel.clipboardSecondsLeft.collectAsStateWithLifecycle()
     val editorPrefill by viewModel.editorPrefill.collectAsStateWithLifecycle()
@@ -540,7 +543,9 @@ private fun UnlockedAppShell(
                                     onUploadAttachment = viewModel::uploadAttachment,
                                     onDownloadAttachment = viewModel::downloadAttachment,
                                     onDeleteAttachment = viewModel::deleteAttachment,
-                                    onAttachmentFeedback = viewModel::notifyMessage
+                                    onAttachmentFeedback = viewModel::notifyMessage,
+                                    observeCipherActivity = viewModel::observeCipherActivity,
+                                    onOpenActivityLog = { navController.navigate(Routes.ACTIVITY_LOG) }
                                 )
                             }
 
@@ -599,6 +604,10 @@ private fun UnlockedAppShell(
                                 exitTransition = {
                                     val toIdx = tabIndexOf(targetState.destination.route)
                                     if (toIdx >= 0) tabExit(forward = toIdx >= tabIndexOf(Routes.SETTINGS)) else detailParentExit()
+                                },
+                                popEnterTransition = {
+                                    val fromIdx = tabIndexOf(initialState.destination.route)
+                                    if (fromIdx >= 0) tabEnter(forward = false) else detailParentPopEnter()
                                 }
                             ) {
                                 SettingsScreen(
@@ -620,7 +629,36 @@ private fun UnlockedAppShell(
                                     onExportJson = viewModel::buildExportJson,
                                     onExportCsv = viewModel::buildExportCsv,
                                     onImportBackup = viewModel::importBackup,
-                                    onBackupFeedback = viewModel::notifyMessage
+                                    onBackupFeedback = viewModel::notifyMessage,
+                                    activityLogCount = activityLogs.size,
+                                    onOpenActivityLog = { navController.navigate(Routes.ACTIVITY_LOG) },
+                                    onBackupExported = viewModel::logBackupExport
+                                )
+                            }
+
+                            composable(
+                                route = Routes.ACTIVITY_LOG,
+                                enterTransition = { detailEnter() },
+                                exitTransition = { detailParentExit() },
+                                popEnterTransition = { detailParentPopEnter() },
+                                popExitTransition = { detailPopExit() }
+                            ) {
+                                val existingIds = remember(vaultState.ciphers) {
+                                    vaultState.ciphers.mapTo(HashSet(vaultState.ciphers.size)) { it.id }
+                                }
+                                ActivityLogScreen(
+                                    logs = activityLogs,
+                                    existingCipherIds = existingIds,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenCipher = { cipherId ->
+                                        viewModel.selectCipher(cipherId)
+                                        if (isExpandedScreen) {
+                                            navController.popBackStack(Routes.VAULT, inclusive = false)
+                                        } else {
+                                            navController.navigate(Routes.detail(cipherId))
+                                        }
+                                    },
+                                    onClearLogs = viewModel::clearActivityLogs
                                 )
                             }
 
@@ -635,6 +673,9 @@ private fun UnlockedAppShell(
                                 val cipherId = backStackEntry.arguments?.getString("cipherId")
                                 val cipher = vaultState.ciphers.firstOrNull { it.id == cipherId }
                                 if (cipher != null) {
+                                    val cipherLogs by remember(cipher.id) {
+                                        viewModel.observeCipherActivity(cipher.id)
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
                                     CipherDetailScreen(
                                         cipher = cipher,
                                         folderName = vaultState.folders.firstOrNull { it.id == cipher.folderId }?.name,
@@ -666,7 +707,9 @@ private fun UnlockedAppShell(
                                         onDeleteAttachment = { attId ->
                                             viewModel.deleteAttachment(cipher.id, attId)
                                         },
-                                        onAttachmentFeedback = viewModel::notifyMessage
+                                        onAttachmentFeedback = viewModel::notifyMessage,
+                                        activityLogs = cipherLogs,
+                                        onViewAllActivity = { navController.navigate(Routes.ACTIVITY_LOG) }
                                     )
                                 } else {
                                     LaunchedEffect(Unit) { navController.popBackStack() }

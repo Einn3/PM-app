@@ -346,3 +346,24 @@ fun extractHost(rawUri: String): String? {
         host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
     }.getOrNull()
 }
+
+enum class ActivityLogFilter(val label: String) {
+    ALL("Todo"),
+    CREDENTIALS("Credenciales"),
+    AUTH("Accesos"),
+    SYNC("Sincronización")
+}
+
+@Immutable
+data class ActivityLogEntry(
+    val id: String,
+    val category: String,
+    val action: String,
+    val title: String,
+    val detail: String,
+    val cipherId: String? = null,
+    val cipherName: String? = null,
+    val isSuccess: Boolean = true,
+    val isOfflineQueued: Boolean = false,
+    val timestampMs: Long
+)

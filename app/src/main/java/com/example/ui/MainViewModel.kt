@@ -15,6 +15,7 @@ import com.example.crypto.PasswordGenerator
 import com.example.data.local.AppPreferences
 import com.example.data.local.SessionPreferences
 import com.example.data.local.VaultDatabase
+import com.example.data.model.ActivityLogEntry
 import com.example.data.model.AuthState
 import com.example.data.model.AutoLockOption
 import com.example.data.model.ClipboardTimeoutOption
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -237,6 +239,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = VaultHealthReport()
         )
 
+    val activityLogs: StateFlow<List<ActivityLogEntry>> = repository.activityLogs
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    fun observeCipherActivity(cipherId: String): Flow<List<ActivityLogEntry>> =
+        repository.observeCipherActivity(cipherId)
+
+    fun clearActivityLogs() {
+        viewModelScope.launch {
+            repository.clearActivityLogs()
+            _snackbarMessages.tryEmit("Registro de actividad limpiado")
+        }
+    }
+
+    fun logBackupExport(format: String) {
+        viewModelScope.launch {
+            repository.logBackupExport(format)
+        }
+    }
+
     private val _generatorState = MutableStateFlow(
         GeneratorUiState().let { initial ->
             initial.copy(analysis = PasswordGenerator.analyze(initial.generated))
@@ -258,34 +283,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.initialize()
         }
         viewModelScope.launch {
+            var wasOffline = !repository.isOnline.value
+            var consecutiveFailures = 0
+
             combine(
                 repository.isOnline,
                 _isForeground,
                 repository.authState,
                 repository.pendingSyncCount
             ) { online, foreground, auth, pending ->
-                listOf(online, foreground, auth, pending)
-            }.collectLatest { values ->
-                val online = values[0] as Boolean
-                val foreground = values[1] as Boolean
-                val auth = values[2] as AuthState
-                val pending = values[3] as Int
-                if (online && foreground && auth is AuthState.Unlocked && !auth.session.isDemoMode && pending > 0 && !_isSyncing.value) {
-                    delay(1200L)
+                AutoSyncSignal(online, foreground, auth, pending)
+            }.collectLatest { signal ->
+                if (!signal.online) {
+                    wasOffline = true
+                    consecutiveFailures = 0
+                    return@collectLatest
+                }
+
+                val reconnected = wasOffline
+                val unlockedRemote = signal.auth is AuthState.Unlocked && !signal.auth.session.isDemoMode
+                if (signal.foreground && unlockedRemote && (signal.pending > 0 || reconnected)) {
+                    val backoffMs = if (signal.pending > 0 && consecutiveFailures > 0) {
+                        (1500L shl consecutiveFailures.coerceAtMost(4))
+                    } else {
+                        900L
+                    }
+                    delay(backoffMs)
+
                     if (!_isSyncing.value && repository.isOnline.value && _isForeground.value) {
                         _isSyncing.value = true
-                        repository.syncVault().onSuccess {
-                            _snackbarMessages.tryEmit("Cambios pendientes sincronizados ($pending)")
-                        }
+                        wasOffline = false
+                        repository.syncVault()
+                            .onSuccess { summary ->
+                                consecutiveFailures = 0
+                                when {
+                                    summary.conflictsResolved > 0 -> {
+                                        _snackbarMessages.tryEmit(
+                                            "Sincronizado · ${summary.conflictsResolved} conflicto(s) resuelto(s) conservando copia"
+                                        )
+                                    }
+                                    summary.pushedCount > 0 -> {
+                                        _snackbarMessages.tryEmit(
+                                            "Cambios pendientes sincronizados (${summary.pushedCount})"
+                                        )
+                                    }
+                                }
+                            }
+                            .onFailure {
+                                consecutiveFailures++
+                            }
                         _isSyncing.value = false
                     }
+                } else if (unlockedRemote) {
+                    wasOffline = false
                 }
             }
         }
     }
 
+    private data class AutoSyncSignal(
+        val online: Boolean,
+        val foreground: Boolean,
+        val auth: AuthState,
+        val pending: Int
+    )
+
     override fun onCleared() {
         networkMonitor.dispose()
+        repository.dispose()
         super.onCleared()
     }
 
@@ -438,8 +503,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
-            repository.syncVault().onSuccess {
-                _snackbarMessages.tryEmit("Bóveda actualizada desde Cloudflare Worker")
+            repository.syncVault().onSuccess { summary ->
+                val msg = when {
+                    summary.conflictsResolved > 0 ->
+                        "Bóveda sincronizada · ${summary.conflictsResolved} conflicto(s) guardado(s) como copia"
+                    summary.pushedCount > 0 ->
+                        "Bóveda sincronizada (${summary.pushedCount} cambio(s) subidos)"
+                    else ->
+                        "Bóveda actualizada desde Cloudflare Worker"
+                }
+                _snackbarMessages.tryEmit(msg)
             }.onFailure { err ->
                 _snackbarMessages.tryEmit(err.message ?: "No se pudo sincronizar")
             }

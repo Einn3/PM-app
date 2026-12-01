@@ -15,6 +15,9 @@ interface VaultDao {
     @Query("SELECT * FROM cached_ciphers")
     suspend fun getAllCiphers(): List<CachedCipherEntity>
 
+    @Query("SELECT * FROM cached_ciphers WHERE id = :id LIMIT 1")
+    suspend fun getCipherById(id: String): CachedCipherEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCiphers(items: List<CachedCipherEntity>)
 
@@ -92,6 +95,7 @@ interface VaultDao {
     ) {
         if (oldId != syncedCipher.id) {
             deleteCipher(oldId)
+            remapActivityLogCipherId(oldId, syncedCipher.id)
         }
         upsertCipher(syncedCipher)
         deletePendingMutation(completedMutationId)
@@ -148,10 +152,38 @@ interface VaultDao {
         upsertFolders(folders)
     }
 
+    @Query("SELECT * FROM activity_logs ORDER BY timestampMs DESC LIMIT :limit")
+    fun observeActivityLogs(limit: Int = 250): Flow<List<ActivityLogEntity>>
+
+    @Query("SELECT * FROM activity_logs WHERE cipherId = :cipherId ORDER BY timestampMs DESC LIMIT :limit")
+    fun observeActivityLogsForCipher(cipherId: String, limit: Int = 40): Flow<List<ActivityLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertActivityLog(entry: ActivityLogEntity)
+
+    @Query("UPDATE activity_logs SET cipherId = :newCipherId WHERE cipherId = :oldCipherId")
+    suspend fun remapActivityLogCipherId(oldCipherId: String, newCipherId: String)
+
+    @Query(
+        "DELETE FROM activity_logs WHERE id NOT IN " +
+            "(SELECT id FROM activity_logs ORDER BY timestampMs DESC LIMIT :keepCount)"
+    )
+    suspend fun trimActivityLogs(keepCount: Int = 400)
+
+    @Query("DELETE FROM activity_logs")
+    suspend fun clearActivityLogs()
+
+    @Transaction
+    suspend fun appendActivityLog(entry: ActivityLogEntity, keepCount: Int = 400) {
+        insertActivityLog(entry)
+        trimActivityLogs(keepCount)
+    }
+
     @Transaction
     suspend fun clearAll() {
         clearCiphers()
         clearFolders()
         clearPendingMutations()
+        clearActivityLogs()
     }
 }

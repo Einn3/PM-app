@@ -11,9 +11,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         CachedCipherEntity::class,
         CachedFolderEntity::class,
-        PendingMutationEntity::class
+        PendingMutationEntity::class,
+        ActivityLogEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class VaultDatabase : RoomDatabase() {
@@ -48,6 +49,37 @@ abstract class VaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pending_mutations` ADD COLUMN `baseRevisionDate` TEXT")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `activity_logs` (
+                        `id` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `action` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `detail` TEXT NOT NULL,
+                        `cipherId` TEXT,
+                        `cipherName` TEXT,
+                        `isSuccess` INTEGER NOT NULL,
+                        `isOfflineQueued` INTEGER NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_logs_timestampMs` ON `activity_logs` (`timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_logs_cipherId` ON `activity_logs` (`cipherId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_logs_category` ON `activity_logs` (`category`)")
+            }
+        }
+
         fun getInstance(context: Context): VaultDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -55,7 +87,7 @@ abstract class VaultDatabase : RoomDatabase() {
                     VaultDatabase::class.java,
                     "nodewarden_vault_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { instance = it }

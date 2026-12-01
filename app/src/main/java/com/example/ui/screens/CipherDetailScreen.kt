@@ -40,9 +40,11 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Storage
@@ -89,6 +91,7 @@ import com.example.crypto.PasswordGenerator
 import com.example.crypto.QrCodeHelper
 import com.example.crypto.SshKeyGenerator
 import com.example.crypto.TotpGenerator
+import com.example.data.model.ActivityLogEntry
 import com.example.data.model.CipherType
 import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
@@ -106,6 +109,8 @@ import com.example.ui.theme.M3Transitions
 import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.theme.rememberHapticController
 import com.example.ui.theme.staggeredEntrance
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,7 +132,9 @@ fun CipherDetailScreen(
     onUploadAttachment: (fileName: String, bytes: ByteArray) -> Unit = { _, _ -> },
     onDownloadAttachment: (VaultAttachment, onDecrypted: (ByteArray) -> Unit) -> Unit = { _, _ -> },
     onDeleteAttachment: (String) -> Unit = {},
-    onAttachmentFeedback: (String) -> Unit = {}
+    onAttachmentFeedback: (String) -> Unit = {},
+    activityLogs: List<ActivityLogEntry> = emptyList(),
+    onViewAllActivity: (() -> Unit)? = null
 ) {
     val haptics = rememberHapticController()
     Column(
@@ -191,7 +198,9 @@ fun CipherDetailScreen(
             onUploadAttachment = onUploadAttachment,
             onDownloadAttachment = onDownloadAttachment,
             onDeleteAttachment = onDeleteAttachment,
-            onAttachmentFeedback = onAttachmentFeedback
+            onAttachmentFeedback = onAttachmentFeedback,
+            activityLogs = activityLogs,
+            onViewAllActivity = onViewAllActivity
         )
     }
 }
@@ -215,7 +224,9 @@ fun CipherDetailContent(
     onUploadAttachment: (fileName: String, bytes: ByteArray) -> Unit = { _, _ -> },
     onDownloadAttachment: (VaultAttachment, onDecrypted: (ByteArray) -> Unit) -> Unit = { _, _ -> },
     onDeleteAttachment: (String) -> Unit = {},
-    onAttachmentFeedback: (String) -> Unit = {}
+    onAttachmentFeedback: (String) -> Unit = {},
+    activityLogs: List<ActivityLogEntry> = emptyList(),
+    onViewAllActivity: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptics = rememberHapticController()
@@ -1470,6 +1481,14 @@ fun CipherDetailContent(
                     onFeedback = onAttachmentFeedback,
                     modifier = Modifier.staggeredEntrance(7)
                 )
+
+                if (activityLogs.isNotEmpty()) {
+                    CipherRecentActivitySection(
+                        logs = activityLogs.take(5),
+                        onViewAllActivity = onViewAllActivity,
+                        modifier = Modifier.staggeredEntrance(8)
+                    )
+                }
             }
         }
 
@@ -1695,6 +1714,113 @@ private fun RevealSecretRow(
             contentDescription = "Copiar $label",
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun CipherRecentActivitySection(
+    logs: List<ActivityLogEntry>,
+    onViewAllActivity: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHapticController()
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(26.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("detail_recent_activity_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Historial reciente",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (onViewAllActivity != null) {
+                    TextButton(
+                        onClick = {
+                            haptics.tap()
+                            onViewAllActivity()
+                        },
+                        modifier = Modifier.testTag("detail_view_all_activity_button")
+                    ) {
+                        Text("Ver todo")
+                    }
+                }
+            }
+
+            logs.forEachIndexed { idx, entry ->
+                if (idx > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                val visual = activityVisualFor(entry)
+                val timestampLabel = remember(entry.timestampMs) {
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                        .format(Date(entry.timestampMs))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = visual.containerColor,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = visual.icon,
+                                contentDescription = null,
+                                tint = visual.iconTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = timestampLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (entry.isOfflineQueued) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = "En cola offline",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

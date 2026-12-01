@@ -4,10 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -36,9 +38,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,7 +94,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SearchBarDefaults
@@ -100,7 +103,6 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -110,24 +112,37 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.crypto.TotpGenerator
+import com.example.data.model.ActivityLogEntry
 import com.example.data.model.CipherType
 import com.example.data.model.ServerSession
 import com.example.data.model.VaultAttachment
@@ -144,6 +159,11 @@ import com.example.ui.theme.M3Transitions
 import com.example.ui.theme.bouncyPress
 import com.example.ui.theme.rememberHapticController
 import java.net.URI
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun VaultScreen(
@@ -172,7 +192,9 @@ fun VaultScreen(
     onUploadAttachment: (cipherId: String, fileName: String, bytes: ByteArray) -> Unit = { _, _, _ -> },
     onDownloadAttachment: (cipherId: String, VaultAttachment, onDecrypted: (ByteArray) -> Unit) -> Unit = { _, _, _ -> },
     onDeleteAttachment: (cipherId: String, attachmentId: String) -> Unit = { _, _ -> },
-    onAttachmentFeedback: (String) -> Unit = {}
+    onAttachmentFeedback: (String) -> Unit = {},
+    observeCipherActivity: (String) -> Flow<List<ActivityLogEntry>> = { emptyFlow() },
+    onOpenActivityLog: () -> Unit = {}
 ) {
     val host = remember(session.serverUrl) {
         runCatching { URI(session.serverUrl).host ?: session.serverUrl }.getOrDefault(session.serverUrl)
@@ -231,6 +253,9 @@ fun VaultScreen(
                         label = "detailSplitPaneAnim"
                     ) { cipher ->
                         if (cipher != null) {
+                            val cipherLogs by remember(cipher.id) {
+                                observeCipherActivity(cipher.id)
+                            }.collectAsStateWithLifecycle(initialValue = emptyList())
                             CipherDetailContent(
                                 cipher = cipher,
                                 folderName = state.folders.firstOrNull { it.id == cipher.folderId }?.name,
@@ -253,7 +278,9 @@ fun VaultScreen(
                                 onDeleteAttachment = { attId ->
                                     onDeleteAttachment(cipher.id, attId)
                                 },
-                                onAttachmentFeedback = onAttachmentFeedback
+                                onAttachmentFeedback = onAttachmentFeedback,
+                                activityLogs = cipherLogs,
+                                onViewAllActivity = onOpenActivityLog
                             )
                         } else {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -344,8 +371,107 @@ private fun VaultListPane(
     val selectedFolderName = remember(state.folders, state.selectedFolderId) {
         state.folders.firstOrNull { it.id == state.selectedFolderId }?.name
     }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val haptics = rememberHapticController()
+    val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+    val headerHeightRef = remember { FloatArray(1) }
+    var snapJob by remember { mutableStateOf<Job?>(null) }
+
+    val isHeaderLockedExpanded = searchExpanded || folderMenuExpanded || state.filteredCiphers.isEmpty()
+    val lockedExpandedState by rememberUpdatedState(isHeaderLockedExpanded)
+
+    val isHeaderFullyCollapsed by remember {
+        derivedStateOf {
+            val maxCollapse = headerHeightRef[0]
+            maxCollapse > 0f && headerOffsetPx <= -maxCollapse + 1f
+        }
+    }
+
+    LaunchedEffect(isHeaderLockedExpanded) {
+        if (isHeaderLockedExpanded && headerOffsetPx != 0f) {
+            snapJob?.cancel()
+            snapJob = launch {
+                AnimationState(initialValue = headerOffsetPx).animateTo(
+                    targetValue = 0f,
+                    animationSpec = ExpressiveMotion.effectsSpring()
+                ) {
+                    headerOffsetPx = value
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(state.selectedFilter, state.selectedFolderId) {
+        if (headerOffsetPx != 0f) {
+            snapJob?.cancel()
+            snapJob = launch {
+                AnimationState(initialValue = headerOffsetPx).animateTo(
+                    targetValue = 0f,
+                    animationSpec = ExpressiveMotion.effectsSpring()
+                ) {
+                    headerOffsetPx = value
+                }
+            }
+        }
+    }
+
+    val headerScrollConnection = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val maxCollapse = headerHeightRef[0]
+                if (lockedExpandedState || maxCollapse <= 0f) return Offset.Zero
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+
+                if (snapJob?.isActive == true) {
+                    snapJob?.cancel()
+                }
+
+                val current = headerOffsetPx.coerceIn(-maxCollapse, 0f)
+                if (current != headerOffsetPx) {
+                    headerOffsetPx = current
+                }
+
+                // Do not collapse the header if the list already fits comfortably on screen
+                if (current == 0f && dy < 0f && !listState.canScrollForward && !listState.canScrollBackward) {
+                    return Offset.Zero
+                }
+
+                val next = (current + dy).coerceIn(-maxCollapse, 0f)
+                val consumedY = next - current
+                if (consumedY != 0f) {
+                    headerOffsetPx = next
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val maxCollapse = headerHeightRef[0]
+                if (lockedExpandedState || maxCollapse <= 0f) return Velocity.Zero
+                val current = headerOffsetPx.coerceIn(-maxCollapse, 0f)
+                if (current < 0f && current > -maxCollapse) {
+                    val target = when {
+                        available.y > 350f -> 0f
+                        available.y < -350f -> -maxCollapse
+                        current > -maxCollapse * 0.5f -> 0f
+                        else -> -maxCollapse
+                    }
+                    snapJob?.cancel()
+                    snapJob = coroutineScope.launch {
+                        AnimationState(initialValue = current).animateTo(
+                            targetValue = target,
+                            animationSpec = ExpressiveMotion.effectsSpring()
+                        ) {
+                            headerOffsetPx = value
+                        }
+                    }
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     BackHandler(enabled = searchExpanded) {
         searchExpanded = false
@@ -390,116 +516,153 @@ private fun VaultListPane(
     }
 
     Column(
-        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(headerScrollConnection)
     ) {
-        MediumTopAppBar(
-            title = {
-                Text(
-                    text = "Mis claves",
-                    style = MaterialTheme.typography.headlineMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Spacer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(MaterialTheme.colorScheme.background)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
+                .then(
+                    if (isHeaderFullyCollapsed) Modifier.clearAndSetSemantics {} else Modifier
                 )
-            },
-            actions = {
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val fullHeight = placeable.height
+                    headerHeightRef[0] = fullHeight.toFloat()
+                    val currentOffset = headerOffsetPx.coerceIn(-fullHeight.toFloat(), 0f)
+                    val visibleHeight = (fullHeight + currentOffset.roundToInt()).coerceIn(0, fullHeight)
+                    layout(placeable.width, visibleHeight) {
+                        placeable.placeRelative(0, currentOffset.roundToInt())
+                    }
+                }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val maxCollapse = headerHeightRef[0]
+                        if (maxCollapse > 0f) {
+                            val progress = (-headerOffsetPx / maxCollapse).coerceIn(0f, 1f)
+                            alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
+                        }
+                    }
+            ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(end = 8.dp)
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                        tooltip = { PlainTooltip { Text("Escanear QR") } },
-                        state = rememberTooltipState()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = CircleShape
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip { Text("Escanear QR") } },
+                            state = rememberTooltipState()
                         ) {
-                            IconButton(
-                                onClick = {
-                                    haptics.tap()
-                                    onScanQrToCreate()
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("vault_scan_qr_button")
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = CircleShape
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.QrCodeScanner,
-                                    contentDescription = "Escanear QR"
-                                )
+                                IconButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        onScanQrToCreate()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("vault_scan_qr_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = "Escanear QR"
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                        tooltip = { PlainTooltip { Text("Actualizar claves") } },
-                        state = rememberTooltipState()
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = CircleShape
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip { Text("Actualizar claves") } },
+                            state = rememberTooltipState()
                         ) {
-                            IconButton(
-                                onClick = {
-                                    haptics.confirm()
-                                    onSync()
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("sync_vault_button")
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = CircleShape
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Sync,
-                                    contentDescription = stringResource(R.string.sync_now),
-                                    modifier = Modifier.graphicsLayer { rotationZ = spinAngle() }
-                                )
+                                IconButton(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onSync()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("sync_vault_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = stringResource(R.string.sync_now),
+                                        modifier = Modifier.graphicsLayer { rotationZ = spinAngle() }
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                        tooltip = { PlainTooltip { Text("Bloquear app") } },
-                        state = rememberTooltipState()
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = CircleShape
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip { Text("Bloquear app") } },
+                            state = rememberTooltipState()
                         ) {
-                            IconButton(
-                                onClick = {
-                                    haptics.confirm()
-                                    onLock()
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("lock_vault_button")
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = CircleShape
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = stringResource(R.string.lock_vault),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
+                                IconButton(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onLock()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("lock_vault_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = stringResource(R.string.lock_vault),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            },
-            scrollBehavior = scrollBehavior,
-            windowInsets = WindowInsets.statusBars,
-            colors = TopAppBarDefaults.mediumTopAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            )
-        )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 2.dp),
+                Text(
+                    text = "Mis claves",
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -810,6 +973,8 @@ private fun VaultListPane(
                 )
             }
         }
+            }
+        }
 
         val listBottomNavInset = LocalBottomNavInset.current +
             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -843,6 +1008,7 @@ private fun VaultListPane(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(top = 6.dp, bottom = listBottomNavInset + 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()

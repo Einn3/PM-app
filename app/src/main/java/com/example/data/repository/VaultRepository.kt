@@ -3,6 +3,9 @@ package com.example.data.repository
 import android.util.Base64
 import com.example.crypto.BitwardenCrypto
 import com.example.crypto.SymmetricKeys
+import com.example.data.local.ActivityAction
+import com.example.data.local.ActivityCategory
+import com.example.data.local.ActivityLogEntity
 import com.example.data.local.AppPreferences
 import com.example.data.local.CachedCipherEntity
 import com.example.data.local.CachedFolderEntity
@@ -11,6 +14,7 @@ import com.example.data.local.PendingMutationEntity
 import com.example.data.local.SessionPreferences
 import com.example.data.local.StoredSecrets
 import com.example.data.local.VaultDao
+import com.example.data.model.ActivityLogEntry
 import com.example.data.model.AuthState
 import com.example.data.model.AutoLockOption
 import com.example.data.model.ClipboardTimeoutOption
@@ -29,11 +33,17 @@ import com.example.network.NodeWardenApi
 import com.example.network.NodeWardenClientFactory
 import com.example.network.PreloginRequest
 import com.example.network.PreloginResponse
+import com.example.network.SyncResponse
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -78,6 +88,7 @@ class VaultRepository(
     private val credentialLock = Any()
     private val tokenMutex = Mutex()
     private val syncMutex = Mutex()
+    private val logScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var vaultKeys: SymmetricKeys? = null
     private var accessToken: String = ""
@@ -95,6 +106,31 @@ class VaultRepository(
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
     val pendingSyncCount: Flow<Int> = vaultDao.observePendingMutationsCount()
     val preferencesFlow: Flow<AppPreferences> = sessionPreferences.preferencesFlow
+    val activityLogs: Flow<List<ActivityLogEntry>> = vaultDao.observeActivityLogs().map { entities ->
+        entities.map { it.toModel() }
+    }
+
+    fun observeCipherActivity(cipherId: String): Flow<List<ActivityLogEntry>> =
+        vaultDao.observeActivityLogsForCipher(cipherId).map { entities ->
+            entities.map { it.toModel() }
+        }
+
+    suspend fun clearActivityLogs() = withContext(Dispatchers.IO) {
+        vaultDao.clearActivityLogs()
+    }
+
+    suspend fun logBackupExport(format: String) = withContext(Dispatchers.IO) {
+        recordActivity(
+            category = ActivityCategory.BACKUP,
+            action = ActivityAction.BACKUP_EXPORTED,
+            title = "Respaldo exportado ($format)",
+            detail = "Exportados ${_ciphers.value.size} elementos y ${_folders.value.size} carpetas"
+        )
+    }
+
+    fun dispose() {
+        logScope.cancel()
+    }
 
     private fun setVaultKeys(newKeys: SymmetricKeys?) {
         synchronized(keyLock) {
@@ -118,7 +154,12 @@ class VaultRepository(
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         val existingSession = sessionPreferences.loadSession()
-        if (existingSession == null) {
+        if (existingSession == null || existingSession.isDemoMode) {
+            if (existingSession?.isDemoMode == true) {
+                vaultDao.clearAll()
+                clearAllAttachmentBlobs()
+                sessionPreferences.clearSession()
+            }
             _authState.value = AuthState.Unauthenticated
         } else {
             _authState.value = AuthState.Locked(existingSession)
@@ -202,15 +243,34 @@ class VaultRepository(
             if (!tokenResp.isSuccessful || body == null || body.accessToken.isBlank()) {
                 val providers = body?.twoFactorProviders
                 if (!providers.isNullOrEmpty()) {
+                    recordActivity(
+                        category = ActivityCategory.AUTH,
+                        action = ActivityAction.LOGIN_2FA_REQUIRED,
+                        title = "Verificación en dos pasos",
+                        detail = "Se solicitó código 2FA para $cleanEmail"
+                    )
                     return@withContext LoginOutcome.RequiresTwoFactor(providers)
                 }
                 val errorRaw = tokenResp.errorBody()?.string().orEmpty()
                 if (errorRaw.contains("TwoFactorProviders", ignoreCase = true)) {
+                    recordActivity(
+                        category = ActivityCategory.AUTH,
+                        action = ActivityAction.LOGIN_2FA_REQUIRED,
+                        title = "Verificación en dos pasos",
+                        detail = "Se solicitó código 2FA para $cleanEmail"
+                    )
                     return@withContext LoginOutcome.RequiresTwoFactor(listOf(0))
                 }
                 val msg = body?.errorDescription
                     ?: body?.error
                     ?: "No se pudo autenticar con el Worker (HTTP ${tokenResp.code()}). Verifica correo, contraseña y URL."
+                recordActivity(
+                    category = ActivityCategory.AUTH,
+                    action = ActivityAction.LOGIN_FAILED,
+                    title = "Inicio de sesión fallido",
+                    detail = "$cleanEmail · HTTP ${tokenResp.code()}",
+                    isSuccess = false
+                )
                 return@withContext LoginOutcome.Error(msg)
             }
 
@@ -225,12 +285,26 @@ class VaultRepository(
 
             val syncResp = api.sync("Bearer $newAccess")
             if (!syncResp.isSuccessful || syncResp.body() == null) {
+                recordActivity(
+                    category = ActivityCategory.AUTH,
+                    action = ActivityAction.LOGIN_FAILED,
+                    title = "Sincronización inicial fallida",
+                    detail = "$cleanEmail · HTTP ${syncResp.code()}",
+                    isSuccess = false
+                )
                 return@withContext LoginOutcome.Error("Autenticado, pero falló la sincronización inicial (HTTP ${syncResp.code()}).")
             }
 
             val syncBody = syncResp.body()!!
             val protectedKey = syncBody.profile?.resolvedKey ?: body.resolvedKey
             if (protectedKey.isNullOrBlank()) {
+                recordActivity(
+                    category = ActivityCategory.AUTH,
+                    action = ActivityAction.LOGIN_FAILED,
+                    title = "Inicio de sesión fallido",
+                    detail = "El servidor no devolvió la clave simétrica protegida",
+                    isSuccess = false
+                )
                 return@withContext LoginOutcome.Error("El servidor no devolvió la clave simétrica protegida.")
             }
 
@@ -267,8 +341,21 @@ class VaultRepository(
                 keysSnapshot.wipe()
             }
             _authState.value = AuthState.Unlocked(session)
+            recordActivity(
+                category = ActivityCategory.AUTH,
+                action = ActivityAction.LOGIN_SUCCESS,
+                title = "Sesión iniciada",
+                detail = "Conectado a ${safeHostLabel(normalizedUrl)} como $cleanEmail (${syncBody.ciphers.size} elementos)"
+            )
             LoginOutcome.Success
         } catch (e: Exception) {
+            recordActivity(
+                category = ActivityCategory.AUTH,
+                action = ActivityAction.LOGIN_FAILED,
+                title = "Error al iniciar sesión",
+                detail = e.localizedMessage ?: "Error de conexión con tu Worker",
+                isSuccess = false
+            )
             LoginOutcome.Error(e.localizedMessage ?: "Error de conexión con tu Worker de Cloudflare.")
         } finally {
             masterKey?.fill(0)
@@ -333,6 +420,12 @@ class VaultRepository(
                 vaultDao.clearPendingMutations()
                 persistAndDecryptSync(cipherDtos, folderDtos, keysSnapshot)
                 _authState.value = AuthState.Unlocked(session)
+                recordActivity(
+                    category = ActivityCategory.AUTH,
+                    action = ActivityAction.DEMO_STARTED,
+                    title = "Vista previa iniciada",
+                    detail = "Bóveda demo cargada con ${sampleCiphers.size} elementos de ejemplo"
+                )
             } finally {
                 keysSnapshot.wipe()
             }
@@ -376,12 +469,25 @@ class VaultRepository(
                 keysSnapshot.wipe()
             }
             _authState.value = AuthState.Unlocked(session)
+            recordActivity(
+                category = ActivityCategory.AUTH,
+                action = ActivityAction.UNLOCK_PASSWORD,
+                title = "Bóveda desbloqueada",
+                detail = "Acceso con contraseña maestra (${_ciphers.value.size} elementos)"
+            )
 
             if (!session.isDemoMode && networkMonitor.isOnline.value) {
                 runCatching { syncVault() }
             }
             Result.success(Unit)
         } catch (_: Exception) {
+            recordActivity(
+                category = ActivityCategory.AUTH,
+                action = ActivityAction.UNLOCK_FAILED,
+                title = "Desbloqueo fallido",
+                detail = "Contraseña maestra incorrecta",
+                isSuccess = false
+            )
             Result.failure(IllegalArgumentException("Contraseña maestra incorrecta."))
         }
     }
@@ -399,7 +505,7 @@ class VaultRepository(
             return@withContext Result.failure(IllegalStateException("Clave biométrica inválida."))
         }
 
-        return@withContext runCatching {
+        val outcome = runCatching {
             val enc = Base64.decode(parts[0], Base64.NO_WRAP)
             val mac = Base64.decode(parts[1], Base64.NO_WRAP)
             require(enc.size == 32 && mac.size == 32) { "Formato de clave inválido." }
@@ -415,11 +521,27 @@ class VaultRepository(
                 keysSnapshot.wipe()
             }
             _authState.value = AuthState.Unlocked(session)
+            recordActivity(
+                category = ActivityCategory.AUTH,
+                action = ActivityAction.UNLOCK_BIOMETRIC,
+                title = "Desbloqueo biométrico",
+                detail = "Acceso con huella o rostro (${_ciphers.value.size} elementos)"
+            )
 
             if (!session.isDemoMode && networkMonitor.isOnline.value) {
                 runCatching { syncVault() }
             }
         }
+        outcome.onFailure { err ->
+            recordActivity(
+                category = ActivityCategory.AUTH,
+                action = ActivityAction.UNLOCK_FAILED,
+                title = "Fallo en biometría",
+                detail = err.localizedMessage ?: "No se pudo validar biometría",
+                isSuccess = false
+            )
+        }
+        return@withContext outcome
     }
 
     suspend fun setBiometricUnlockEnabled(enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
@@ -464,7 +586,7 @@ class VaultRepository(
                 if (existingId != null) {
                     importIdToRealId[folder.id] = existingId
                 } else {
-                    val created = createFolder(folder.name).getOrThrow()
+                    val created = createFolderInternal(folder.name, suppressActivityLog = true).getOrThrow()
                     existingByName[key] = created.id
                     importIdToRealId[folder.id] = created.id
                     createdFolders++
@@ -477,31 +599,53 @@ class VaultRepository(
                     importIdToRealId[oldId] ?: _folders.value.firstOrNull { it.id == oldId }?.id
                 }
                 val toSave = item.copy(folderId = resolvedFolderId)
-                saveCipher(toSave, isNew = true).getOrThrow()
+                saveCipherInternal(toSave, isNew = true, suppressActivityLog = true).getOrThrow()
                 importedItems++
             }
+            recordActivity(
+                category = ActivityCategory.BACKUP,
+                action = ActivityAction.BACKUP_IMPORTED,
+                title = "Respaldo importado",
+                detail = "Importados $importedItems elementos y $createdFolders carpetas"
+            )
             VaultImportSummary(importedItems = importedItems, createdFolders = createdFolders)
         }
     }
 
-    suspend fun flushPendingMutations(): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun flushPendingMutations(): Result<SyncSummary> = withContext(Dispatchers.IO) {
         val session = (_authState.value as? AuthState.Unlocked)?.session
             ?: return@withContext Result.failure(IllegalStateException("Bóveda bloqueada"))
-        if (session.isDemoMode) return@withContext Result.success(0)
+        if (session.isDemoMode) return@withContext Result.success(SyncSummary())
 
         val keys = snapshotVaultKeys()
             ?: return@withContext Result.failure(IllegalStateException("Claves no disponibles"))
         try {
             syncMutex.withLock {
                 val api = NodeWardenClientFactory.create(session.serverUrl)
-                runCatching { flushPendingMutationsInternal(api, session, keys) }
+                runCatching {
+                    val pending = vaultDao.getPendingMutations()
+                    if (pending.isEmpty()) return@runCatching SyncSummary()
+                    val needsRemoteSnapshot = pending.any {
+                        it.operation == MutationOperation.UPDATE_CIPHER ||
+                            it.operation == MutationOperation.SOFT_DELETE_CIPHER ||
+                            it.operation == MutationOperation.RESTORE_CIPHER ||
+                            it.operation == MutationOperation.HARD_DELETE_CIPHER
+                    }
+                    val remoteSync = if (needsRemoteSnapshot) {
+                        val resp = executeWithAuth(api, session) { bearer -> api.sync(bearer) }
+                        if (resp.isSuccessful) resp.body() else null
+                    } else {
+                        null
+                    }
+                    flushPendingMutationsInternal(api, session, keys, remoteSync)
+                }
             }
         } finally {
             keys.wipe()
         }
     }
 
-    suspend fun syncVault(): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncVault(): Result<SyncSummary> = withContext(Dispatchers.IO) {
         val session = (_authState.value as? AuthState.Unlocked)?.session
             ?: return@withContext Result.failure(IllegalStateException("Bóveda bloqueada"))
         val keys = snapshotVaultKeys()
@@ -512,28 +656,77 @@ class VaultRepository(
                 val now = System.currentTimeMillis()
                 sessionPreferences.updateLastSync(now)
                 _authState.value = AuthState.Unlocked(session.copy(lastSyncEpochMs = now))
-                return@withContext Result.success(Unit)
+                recordActivity(
+                    category = ActivityCategory.SYNC,
+                    action = ActivityAction.SYNC_COMPLETED,
+                    title = "Vista previa actualizada",
+                    detail = "${_ciphers.value.size} elementos verificados en modo demo"
+                )
+                return@withContext Result.success(SyncSummary(pulledCount = _ciphers.value.size))
             }
 
             if (!networkMonitor.isOnline.value) {
+                recordActivity(
+                    category = ActivityCategory.SYNC,
+                    action = ActivityAction.SYNC_FAILED,
+                    title = "Sincronización sin conexión",
+                    detail = "El dispositivo está sin conexión; se usa caché cifrada local",
+                    isSuccess = false
+                )
                 return@withContext Result.failure(IOException("Sin conexión a internet."))
             }
 
             return@withContext syncMutex.withLock {
-                runCatching {
+                val syncOutcome = runCatching {
                     val api = NodeWardenClientFactory.create(session.serverUrl)
-                    flushPendingMutationsInternal(api, session, keys)
-
-                    val resp = executeWithAuth(api, session) { bearer -> api.sync(bearer) }
-                    if (!resp.isSuccessful || resp.body() == null) {
-                        throw IllegalStateException("Error al sincronizar con el Worker (HTTP ${resp.code()})")
+                    val initialResp = executeWithAuth(api, session) { bearer -> api.sync(bearer) }
+                    if (!initialResp.isSuccessful || initialResp.body() == null) {
+                        throw IllegalStateException("Error al sincronizar con el Worker (HTTP ${initialResp.code()})")
                     }
-                    val body = resp.body()!!
-                    persistAndDecryptSync(body.ciphers, body.folders, keys)
+                    val initialSync = initialResp.body()!!
+                    val flushSummary = flushPendingMutationsInternal(api, session, keys, initialSync)
+
+                    val canonicalSync = if (flushSummary.pushedCount > 0 || flushSummary.conflictsResolved > 0) {
+                        val postFlushResp = executeWithAuth(api, session) { bearer -> api.sync(bearer) }
+                        if (!postFlushResp.isSuccessful || postFlushResp.body() == null) {
+                            throw IllegalStateException("Error al refrescar bóveda tras sincronizar (HTTP ${postFlushResp.code()})")
+                        }
+                        postFlushResp.body()!!
+                    } else {
+                        initialSync
+                    }
+
+                    persistAndDecryptSync(canonicalSync.ciphers, canonicalSync.folders, keys)
                     val now = System.currentTimeMillis()
                     sessionPreferences.updateLastSync(now)
                     _authState.value = AuthState.Unlocked(session.copy(lastSyncEpochMs = now))
+                    flushSummary.copy(pulledCount = canonicalSync.ciphers.size)
                 }
+                syncOutcome.onSuccess { summary ->
+                    val detailText = when {
+                        summary.conflictsResolved > 0 ->
+                            "${summary.pulledCount} elementos · ${summary.pushedCount} enviados · ${summary.conflictsResolved} conflicto(s) resuelto(s)"
+                        summary.pushedCount > 0 ->
+                            "${summary.pulledCount} verificados · ${summary.pushedCount} cambio(s) sincronizados con ${safeHostLabel(session.serverUrl)}"
+                        else ->
+                            "${summary.pulledCount} elementos al día desde ${safeHostLabel(session.serverUrl)}"
+                    }
+                    recordActivity(
+                        category = ActivityCategory.SYNC,
+                        action = ActivityAction.SYNC_COMPLETED,
+                        title = "Sincronización completada",
+                        detail = detailText
+                    )
+                }.onFailure { err ->
+                    recordActivity(
+                        category = ActivityCategory.SYNC,
+                        action = ActivityAction.SYNC_FAILED,
+                        title = "Error al sincronizar",
+                        detail = err.localizedMessage ?: "No se pudo sincronizar con ${safeHostLabel(session.serverUrl)}",
+                        isSuccess = false
+                    )
+                }
+                syncOutcome
             }
         } finally {
             keys.wipe()
@@ -541,20 +734,27 @@ class VaultRepository(
     }
 
     /**
-     * Caller MUST hold [syncMutex]. Flushes queued offline mutations in FIFO order
-     * and remaps any locally-generated IDs (`local-*` / `local-folder-*`) to server IDs.
+     * Caller MUST hold [syncMutex]. Flushes queued offline mutations in FIFO order,
+     * resolves three-way edit/delete conflicts against [remoteSync], and remaps
+     * locally-generated IDs (`local-*` / `local-folder-*`) to server IDs.
      */
     private suspend fun flushPendingMutationsInternal(
         api: NodeWardenApi,
         session: ServerSession,
-        keys: SymmetricKeys
-    ): Int {
+        keys: SymmetricKeys,
+        remoteSync: SyncResponse? = null
+    ): SyncSummary {
         val pending = vaultDao.getPendingMutations()
-        if (pending.isEmpty()) return 0
+        if (pending.isEmpty()) return SyncSummary()
+
+        val remoteCiphersById = remoteSync?.ciphers?.associateBy { it.id }.orEmpty()
+        val hasRemoteSnapshot = remoteSync != null
 
         val folderIdRemap = mutableMapOf<String, String>()
         val cipherIdRemap = mutableMapOf<String, String>()
-        var applied = 0
+        var pushedCount = 0
+        var conflictsResolved = 0
+        val conflictNotes = mutableListOf<String>()
 
         for (mutation in pending) {
             val effectiveTargetId = cipherIdRemap[mutation.targetId]
@@ -581,6 +781,7 @@ class VaultRepository(
                             completedMutationId = mutation.mutationId
                         )
                         remapPendingFolderReferencesInCache(mutation.targetId, created.id, keys)
+                        pushedCount++
                     }
 
                     MutationOperation.DELETE_FOLDER -> {
@@ -592,6 +793,7 @@ class VaultRepository(
                         }
                         vaultDao.deleteFolder(effectiveTargetId)
                         vaultDao.deletePendingMutation(mutation.mutationId)
+                        if (resp.isSuccessful) pushedCount++
                     }
 
                     MutationOperation.CREATE_CIPHER -> {
@@ -616,6 +818,7 @@ class VaultRepository(
                             syncedCipher = dtoToEntity(createdDto),
                             completedMutationId = mutation.mutationId
                         )
+                        pushedCount++
                     }
 
                     MutationOperation.UPDATE_CIPHER -> {
@@ -628,64 +831,259 @@ class VaultRepository(
                             rawReq
                         }
 
-                        val resp = executeWithAuth(api, session) { bearer ->
-                            api.updateCipher(bearer, effectiveTargetId, req)
+                        val localCipher = vaultDao.getCipherById(effectiveTargetId)?.let { entity ->
+                            runCatching {
+                                cipherAdapter.fromJson(entity.encryptedPayloadJson)
+                                    ?.let { VaultCryptoMapper.decryptCipherDto(it, keys) }
+                            }.getOrNull()
                         }
-                        when {
-                            resp.code() == 404 -> {
+
+                        val resolution = if (hasRemoteSnapshot) {
+                            SyncConflictResolver.resolveUpdateConflict(
+                                baseRevisionDate = mutation.baseRevisionDate,
+                                localCipher = localCipher,
+                                remoteDto = remoteCiphersById[effectiveTargetId],
+                                keys = keys
+                            )
+                        } else {
+                            UpdateConflictResolution.APPLY_LOCAL_UPDATE
+                        }
+
+                        when (resolution) {
+                            UpdateConflictResolution.FAST_FORWARD_REMOTE -> {
+                                remoteCiphersById[effectiveTargetId]?.let {
+                                    vaultDao.upsertCipher(dtoToEntity(it))
+                                }
                                 vaultDao.deletePendingMutation(mutation.mutationId)
                             }
-                            resp.isSuccessful && resp.body() != null -> {
-                                vaultDao.upsertCipher(dtoToEntity(resp.body()!!))
+
+                            UpdateConflictResolution.CREATE_CONFLICT_COPY_KEEP_REMOTE -> {
+                                remoteCiphersById[effectiveTargetId]?.let {
+                                    vaultDao.upsertCipher(dtoToEntity(it))
+                                }
+                                val conflictReq = if (localCipher != null) {
+                                    val copyName = SyncConflictResolver.conflictCopyName(localCipher.name)
+                                    val copied = localCipher.copy(
+                                        id = "",
+                                        folderId = remappedFolder ?: localCipher.folderId,
+                                        name = copyName
+                                    )
+                                    VaultCryptoMapper.encryptCipherToRequest(copied, keys)
+                                } else {
+                                    req
+                                }
+                                val copyResp = executeWithAuth(api, session) { bearer ->
+                                    api.createCipher(bearer, conflictReq)
+                                }
+                                if (!copyResp.isSuccessful || copyResp.body() == null) {
+                                    throw HttpRetryException(copyResp.code(), "Error al guardar copia de conflicto (HTTP ${copyResp.code()})")
+                                }
+                                vaultDao.upsertCipher(dtoToEntity(copyResp.body()!!))
                                 vaultDao.deletePendingMutation(mutation.mutationId)
+                                pushedCount++
+                                conflictsResolved++
+                                conflictNotes += (localCipher?.name ?: effectiveTargetId)
+                                recordActivity(
+                                    category = ActivityCategory.SYNC,
+                                    action = ActivityAction.CONFLICT_RESOLVED,
+                                    title = "Conflicto resuelto (copia conservada)",
+                                    detail = "Se mantuvo la versión del servidor y una copia local de \"${localCipher?.name ?: effectiveTargetId}\"",
+                                    cipherId = effectiveTargetId,
+                                    cipherName = localCipher?.name
+                                )
                             }
-                            else -> {
-                                throw HttpRetryException(resp.code(), "Error al actualizar credencial (HTTP ${resp.code()})")
+
+                            UpdateConflictResolution.RECREATE_LOCAL_AS_NEW -> {
+                                val recreateResp = executeWithAuth(api, session) { bearer ->
+                                    api.createCipher(bearer, req)
+                                }
+                                if (!recreateResp.isSuccessful || recreateResp.body() == null) {
+                                    throw HttpRetryException(recreateResp.code(), "Error al recrear elemento eliminado en servidor (HTTP ${recreateResp.code()})")
+                                }
+                                val recreatedDto = recreateResp.body()!!
+                                cipherIdRemap[effectiveTargetId] = recreatedDto.id
+                                renameAttachmentBlobs(effectiveTargetId, recreatedDto.id)
+                                vaultDao.replaceLocalCipherWithSynced(
+                                    oldId = effectiveTargetId,
+                                    syncedCipher = dtoToEntity(recreatedDto),
+                                    completedMutationId = mutation.mutationId
+                                )
+                                pushedCount++
+                                conflictsResolved++
+                                conflictNotes += (localCipher?.name ?: effectiveTargetId)
+                                recordActivity(
+                                    category = ActivityCategory.SYNC,
+                                    action = ActivityAction.CONFLICT_RESOLVED,
+                                    title = "Elemento recreado tras conflicto",
+                                    detail = "No figuraba en el servidor y se subió como nuevo (${localCipher?.name ?: recreatedDto.id})",
+                                    cipherId = recreatedDto.id,
+                                    cipherName = localCipher?.name
+                                )
+                            }
+
+                            UpdateConflictResolution.APPLY_LOCAL_UPDATE -> {
+                                val resp = executeWithAuth(api, session) { bearer ->
+                                    api.updateCipher(bearer, effectiveTargetId, req)
+                                }
+                                when {
+                                    resp.code() == 404 -> {
+                                        val recreateResp = executeWithAuth(api, session) { bearer ->
+                                            api.createCipher(bearer, req)
+                                        }
+                                        if (!recreateResp.isSuccessful || recreateResp.body() == null) {
+                                            throw HttpRetryException(recreateResp.code(), "Error al recrear credencial (HTTP ${recreateResp.code()})")
+                                        }
+                                        val recreatedDto = recreateResp.body()!!
+                                        cipherIdRemap[effectiveTargetId] = recreatedDto.id
+                                        renameAttachmentBlobs(effectiveTargetId, recreatedDto.id)
+                                        vaultDao.replaceLocalCipherWithSynced(
+                                            oldId = effectiveTargetId,
+                                            syncedCipher = dtoToEntity(recreatedDto),
+                                            completedMutationId = mutation.mutationId
+                                        )
+                                        pushedCount++
+                                        conflictsResolved++
+                                        conflictNotes += (localCipher?.name ?: effectiveTargetId)
+                                        recordActivity(
+                                            category = ActivityCategory.SYNC,
+                                            action = ActivityAction.CONFLICT_RESOLVED,
+                                            title = "Elemento recreado en nube",
+                                            detail = "La credencial faltaba en el servidor y se recreó (${localCipher?.name ?: recreatedDto.id})",
+                                            cipherId = recreatedDto.id,
+                                            cipherName = localCipher?.name
+                                        )
+                                    }
+                                    resp.isSuccessful && resp.body() != null -> {
+                                        vaultDao.upsertCipher(dtoToEntity(resp.body()!!))
+                                        vaultDao.deletePendingMutation(mutation.mutationId)
+                                        pushedCount++
+                                    }
+                                    else -> {
+                                        throw HttpRetryException(resp.code(), "Error al actualizar credencial (HTTP ${resp.code()})")
+                                    }
+                                }
                             }
                         }
                     }
 
                     MutationOperation.SOFT_DELETE_CIPHER -> {
-                        val resp = executeWithAuth(api, session) { bearer ->
-                            api.softDeleteCipher(bearer, effectiveTargetId)
+                        val resolution = if (hasRemoteSnapshot) {
+                            SyncConflictResolver.resolveSoftDeleteConflict(
+                                baseRevisionDate = mutation.baseRevisionDate,
+                                remoteDto = remoteCiphersById[effectiveTargetId]
+                            )
+                        } else {
+                            DeleteConflictResolution.APPLY_DELETE
                         }
-                        if (!resp.isSuccessful && resp.code() != 404) {
-                            throw HttpRetryException(resp.code(), "Error al mover a papelera (HTTP ${resp.code()})")
+                        when (resolution) {
+                            DeleteConflictResolution.ALREADY_ABSENT -> {
+                                vaultDao.deletePendingMutation(mutation.mutationId)
+                            }
+                            DeleteConflictResolution.KEEP_REMOTE_NEWER_EDIT -> {
+                                val remoteDto = remoteCiphersById[effectiveTargetId]
+                                val remoteName = remoteDto?.let { dto ->
+                                    runCatching { VaultCryptoMapper.decryptCipherDto(dto, keys).name }.getOrNull()
+                                }
+                                remoteDto?.let {
+                                    vaultDao.upsertCipher(dtoToEntity(it))
+                                }
+                                vaultDao.deletePendingMutation(mutation.mutationId)
+                                conflictsResolved++
+                                recordActivity(
+                                    category = ActivityCategory.SYNC,
+                                    action = ActivityAction.CONFLICT_RESOLVED,
+                                    title = "Borrado omitido por conflicto",
+                                    detail = "Se conservó la edición más reciente del servidor (${remoteName ?: effectiveTargetId})",
+                                    cipherId = effectiveTargetId,
+                                    cipherName = remoteName
+                                )
+                            }
+                            DeleteConflictResolution.APPLY_DELETE -> {
+                                val resp = executeWithAuth(api, session) { bearer ->
+                                    api.softDeleteCipher(bearer, effectiveTargetId)
+                                }
+                                if (!resp.isSuccessful && resp.code() != 404) {
+                                    throw HttpRetryException(resp.code(), "Error al mover a papelera (HTTP ${resp.code()})")
+                                }
+                                vaultDao.deletePendingMutation(mutation.mutationId)
+                                if (resp.isSuccessful) pushedCount++
+                            }
                         }
-                        vaultDao.deletePendingMutation(mutation.mutationId)
                     }
 
                     MutationOperation.RESTORE_CIPHER -> {
-                        val resp = executeWithAuth(api, session) { bearer ->
-                            api.restoreCipher(bearer, effectiveTargetId)
-                        }
-                        when {
-                            resp.code() == 404 -> vaultDao.deletePendingMutation(mutation.mutationId)
-                            resp.isSuccessful -> {
-                                resp.body()?.let { vaultDao.upsertCipher(dtoToEntity(it)) }
-                                vaultDao.deletePendingMutation(mutation.mutationId)
+                        val remoteDto = remoteCiphersById[effectiveTargetId]
+                        if (hasRemoteSnapshot && remoteDto == null) {
+                            vaultDao.deletePendingMutation(mutation.mutationId)
+                        } else {
+                            val resp = executeWithAuth(api, session) { bearer ->
+                                api.restoreCipher(bearer, effectiveTargetId)
                             }
-                            else -> throw HttpRetryException(resp.code(), "Error al restaurar (HTTP ${resp.code()})")
+                            when {
+                                resp.code() == 404 -> vaultDao.deletePendingMutation(mutation.mutationId)
+                                resp.isSuccessful -> {
+                                    resp.body()?.let { vaultDao.upsertCipher(dtoToEntity(it)) }
+                                    vaultDao.deletePendingMutation(mutation.mutationId)
+                                    pushedCount++
+                                }
+                                else -> throw HttpRetryException(resp.code(), "Error al restaurar (HTTP ${resp.code()})")
+                            }
                         }
                     }
 
                     MutationOperation.HARD_DELETE_CIPHER -> {
-                        val resp = executeWithAuth(api, session) { bearer ->
-                            api.hardDeleteCipher(bearer, effectiveTargetId)
+                        val resolution = if (hasRemoteSnapshot) {
+                            SyncConflictResolver.resolveHardDeleteConflict(
+                                baseRevisionDate = mutation.baseRevisionDate,
+                                remoteDto = remoteCiphersById[effectiveTargetId]
+                            )
+                        } else {
+                            DeleteConflictResolution.APPLY_DELETE
                         }
-                        if (!resp.isSuccessful && resp.code() != 404) {
-                            throw HttpRetryException(resp.code(), "Error al eliminar definitivamente (HTTP ${resp.code()})")
+                        when (resolution) {
+                            DeleteConflictResolution.ALREADY_ABSENT -> {
+                                deleteBlobsForCipher(effectiveTargetId)
+                                vaultDao.deleteCipher(effectiveTargetId)
+                                vaultDao.deletePendingMutation(mutation.mutationId)
+                            }
+                            DeleteConflictResolution.KEEP_REMOTE_NEWER_EDIT -> {
+                                val remoteDto = remoteCiphersById[effectiveTargetId]
+                                val remoteName = remoteDto?.let { dto ->
+                                    runCatching { VaultCryptoMapper.decryptCipherDto(dto, keys).name }.getOrNull()
+                                }
+                                remoteDto?.let {
+                                    vaultDao.upsertCipher(dtoToEntity(it))
+                                }
+                                vaultDao.deletePendingMutation(mutation.mutationId)
+                                conflictsResolved++
+                                recordActivity(
+                                    category = ActivityCategory.SYNC,
+                                    action = ActivityAction.CONFLICT_RESOLVED,
+                                    title = "Borrado definitivo cancelado por conflicto",
+                                    detail = "El servidor tenía cambios más recientes y se restauró (${remoteName ?: effectiveTargetId})",
+                                    cipherId = effectiveTargetId,
+                                    cipherName = remoteName
+                                )
+                            }
+                            DeleteConflictResolution.APPLY_DELETE -> {
+                                val resp = executeWithAuth(api, session) { bearer ->
+                                    api.hardDeleteCipher(bearer, effectiveTargetId)
+                                }
+                                if (!resp.isSuccessful && resp.code() != 404) {
+                                    throw HttpRetryException(resp.code(), "Error al eliminar definitivamente (HTTP ${resp.code()})")
+                                }
+                                deleteBlobsForCipher(effectiveTargetId)
+                                vaultDao.deleteCipher(effectiveTargetId)
+                                vaultDao.deletePendingMutation(mutation.mutationId)
+                                if (resp.isSuccessful) pushedCount++
+                            }
                         }
-                        deleteBlobsForCipher(effectiveTargetId)
-                        vaultDao.deleteCipher(effectiveTargetId)
-                        vaultDao.deletePendingMutation(mutation.mutationId)
                     }
 
                     else -> {
                         vaultDao.deletePendingMutation(mutation.mutationId)
                     }
                 }
-                applied++
             } catch (e: Exception) {
                 vaultDao.upsertPendingMutation(
                     mutation.copy(
@@ -697,10 +1095,14 @@ class VaultRepository(
             }
         }
 
-        if (applied > 0) {
+        if (pushedCount > 0 || conflictsResolved > 0) {
             loadAndDecryptFromRoom(keys)
         }
-        return applied
+        return SyncSummary(
+            pushedCount = pushedCount,
+            conflictsResolved = conflictsResolved,
+            conflictNotes = conflictNotes
+        )
     }
 
     private suspend fun remapPendingFolderReferencesInCache(
@@ -785,6 +1187,14 @@ class VaultRepository(
     }
 
     suspend fun saveCipher(cipher: VaultCipher, isNew: Boolean): Result<VaultCipher> =
+        saveCipherInternal(cipher, isNew)
+
+    private suspend fun saveCipherInternal(
+        cipher: VaultCipher,
+        isNew: Boolean,
+        overrideAction: String? = null,
+        suppressActivityLog: Boolean = false
+    ): Result<VaultCipher> =
         withContext(Dispatchers.IO) {
             val session = (_authState.value as? AuthState.Unlocked)?.session
                 ?: return@withContext Result.failure(IllegalStateException("Bóveda bloqueada"))
@@ -808,6 +1218,9 @@ class VaultRepository(
                         vaultDao.upsertCipher(dtoToEntity(savedDto))
                         val decrypted = VaultCryptoMapper.decryptCipherDto(savedDto, keys)
                         updateInMemoryCipher(decrypted)
+                        if (!suppressActivityLog) {
+                            logCipherSaveActivity(decrypted, isNew, isOfflineQueued = false, overrideAction = overrideAction)
+                        }
                         return@runCatching decrypted
                     }
 
@@ -818,11 +1231,13 @@ class VaultRepository(
                         cipher.id
                     }
 
+                    val baselineRevision = cipher.revisionDate.takeIf { !isNew && it.isNotBlank() }
+
                     val shouldQueueOfflineOnly = !networkMonitor.isOnline.value ||
                         (!isNew && targetId.startsWith(LOCAL_CIPHER_PREFIX))
 
                     if (shouldQueueOfflineOnly) {
-                        return@runCatching enqueueCipherMutationAndCache(
+                        val queuedCipher = enqueueCipherMutationAndCache(
                             cipher = cipher.copy(
                                 id = targetId,
                                 revisionDate = nowIso,
@@ -830,8 +1245,13 @@ class VaultRepository(
                             ),
                             request = request,
                             isNew = isNew || targetId.startsWith(LOCAL_CIPHER_PREFIX),
-                            keys = keys
+                            keys = keys,
+                            baseRevisionDate = baselineRevision
                         )
+                        if (!suppressActivityLog) {
+                            logCipherSaveActivity(queuedCipher, isNew, isOfflineQueued = true, overrideAction = overrideAction)
+                        }
+                        return@runCatching queuedCipher
                     }
 
                     val api = NodeWardenClientFactory.create(session.serverUrl)
@@ -860,7 +1280,7 @@ class VaultRepository(
 
                     val savedDto = remoteResult.getOrElse { err ->
                         if (isTransientFailure(err)) {
-                            return@runCatching enqueueCipherMutationAndCache(
+                            val queuedCipher = enqueueCipherMutationAndCache(
                                 cipher = cipher.copy(
                                     id = targetId,
                                     revisionDate = nowIso,
@@ -869,8 +1289,13 @@ class VaultRepository(
                                 request = request,
                                 isNew = isNew,
                                 keys = keys,
-                                errorMessage = err.localizedMessage
+                                errorMessage = err.localizedMessage,
+                                baseRevisionDate = baselineRevision
                             )
+                            if (!suppressActivityLog) {
+                                logCipherSaveActivity(queuedCipher, isNew, isOfflineQueued = true, overrideAction = overrideAction)
+                            }
+                            return@runCatching queuedCipher
                         }
                         throw err
                     }
@@ -878,6 +1303,9 @@ class VaultRepository(
                     vaultDao.upsertCipher(dtoToEntity(savedDto))
                     val decrypted = VaultCryptoMapper.decryptCipherDto(savedDto, keys)
                     updateInMemoryCipher(decrypted)
+                    if (!suppressActivityLog) {
+                        logCipherSaveActivity(decrypted, isNew, isOfflineQueued = false, overrideAction = overrideAction)
+                    }
                     decrypted
                 }
             } finally {
@@ -890,7 +1318,8 @@ class VaultRepository(
         request: CipherCreateRequest,
         isNew: Boolean,
         keys: SymmetricKeys,
-        errorMessage: String? = null
+        errorMessage: String? = null,
+        baseRevisionDate: String? = null
     ): VaultCipher {
         val dto = VaultCryptoMapper.encryptCipherToDto(cipher, keys)
         val entity = dtoToEntity(dto)
@@ -910,11 +1339,13 @@ class VaultRepository(
                 targetId = cipher.id,
                 payloadJson = payloadJson,
                 createdAtMs = System.currentTimeMillis(),
-                lastError = errorMessage
+                lastError = errorMessage,
+                baseRevisionDate = null
             )
             existingUpdate != null -> existingUpdate.copy(
                 payloadJson = payloadJson,
-                lastError = errorMessage
+                lastError = errorMessage,
+                baseRevisionDate = existingUpdate.baseRevisionDate ?: baseRevisionDate
             )
             else -> PendingMutationEntity(
                 mutationId = UUID.randomUUID().toString(),
@@ -922,7 +1353,8 @@ class VaultRepository(
                 targetId = cipher.id,
                 payloadJson = payloadJson,
                 createdAtMs = System.currentTimeMillis(),
-                lastError = errorMessage
+                lastError = errorMessage,
+                baseRevisionDate = baseRevisionDate
             )
         }
 
@@ -1012,6 +1444,14 @@ class VaultRepository(
 
                 vaultDao.upsertCipher(dtoToEntity(savedDto))
                 updateInMemoryCipher(updatedCipher)
+                recordActivity(
+                    category = ActivityCategory.CREDENTIAL,
+                    action = ActivityAction.ATTACHMENT_UPLOADED,
+                    title = "Archivo adjunto cifrado",
+                    detail = "\"$cleanName\" en ${updatedCipher.name}",
+                    cipherId = updatedCipher.id,
+                    cipherName = updatedCipher.name
+                )
                 updatedCipher
             }
         } finally {
@@ -1154,6 +1594,7 @@ class VaultRepository(
                     }
                 }
 
+                val removedName = target.attachments.firstOrNull { it.id == attachmentId }?.fileName ?: "archivo"
                 attachmentBlobFile(cipherId, attachmentId)?.delete()
 
                 val updatedCipher = target.copy(
@@ -1163,6 +1604,14 @@ class VaultRepository(
                 val dto = VaultCryptoMapper.encryptCipherToDto(updatedCipher, keys)
                 vaultDao.upsertCipher(dtoToEntity(dto))
                 _ciphers.value = _ciphers.value.map { if (it.id == cipherId) updatedCipher else it }
+                recordActivity(
+                    category = ActivityCategory.CREDENTIAL,
+                    action = ActivityAction.ATTACHMENT_DELETED,
+                    title = "Archivo adjunto eliminado",
+                    detail = "\"$removedName\" de ${updatedCipher.name}",
+                    cipherId = updatedCipher.id,
+                    cipherName = updatedCipher.name
+                )
                 updatedCipher
             }
         } finally {
@@ -1170,8 +1619,14 @@ class VaultRepository(
         }
     }
 
-    suspend fun toggleFavorite(cipher: VaultCipher): Result<Unit> =
-        saveCipher(cipher.copy(favorite = !cipher.favorite), isNew = false).map { }
+    suspend fun toggleFavorite(cipher: VaultCipher): Result<Unit> {
+        val nextFavorite = !cipher.favorite
+        return saveCipherInternal(
+            cipher = cipher.copy(favorite = nextFavorite),
+            isNew = false,
+            overrideAction = if (nextFavorite) ActivityAction.CIPHER_FAVORITED else ActivityAction.CIPHER_UNFAVORITED
+        ).map { }
+    }
 
     suspend fun softDeleteCipher(cipherId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val session = (_authState.value as? AuthState.Unlocked)?.session
@@ -1192,6 +1647,14 @@ class VaultRepository(
                 if (session.isDemoMode) {
                     vaultDao.upsertCipher(entity)
                     _ciphers.value = _ciphers.value.map { if (it.id == cipherId) updated else it }
+                    recordActivity(
+                        category = ActivityCategory.CREDENTIAL,
+                        action = ActivityAction.CIPHER_SOFT_DELETED,
+                        title = "Movido a la papelera",
+                        detail = "${target.type.label} · ${target.name}",
+                        cipherId = target.id,
+                        cipherName = target.name
+                    )
                     return@runCatching
                 }
 
@@ -1225,7 +1688,8 @@ class VaultRepository(
                             operation = MutationOperation.SOFT_DELETE_CIPHER,
                             targetId = cipherId,
                             payloadJson = "{}",
-                            createdAtMs = System.currentTimeMillis()
+                            createdAtMs = System.currentTimeMillis(),
+                            baseRevisionDate = target.revisionDate.takeIf { it.isNotBlank() }
                         )
                         vaultDao.upsertPendingAndCacheCipher(entity, mutation)
                     }
@@ -1233,6 +1697,15 @@ class VaultRepository(
                     vaultDao.upsertCipher(entity)
                 }
                 _ciphers.value = _ciphers.value.map { if (it.id == cipherId) updated else it }
+                recordActivity(
+                    category = ActivityCategory.CREDENTIAL,
+                    action = ActivityAction.CIPHER_SOFT_DELETED,
+                    title = if (needsQueue) "Movido a papelera (en cola)" else "Movido a la papelera",
+                    detail = "${target.type.label} · ${target.name}",
+                    cipherId = target.id,
+                    cipherName = target.name,
+                    isOfflineQueued = needsQueue
+                )
             }
         } finally {
             keys.wipe()
@@ -1257,6 +1730,14 @@ class VaultRepository(
                 if (session.isDemoMode) {
                     vaultDao.upsertCipher(entity)
                     _ciphers.value = _ciphers.value.map { if (it.id == cipherId) updated else it }
+                    recordActivity(
+                        category = ActivityCategory.CREDENTIAL,
+                        action = ActivityAction.CIPHER_RESTORED,
+                        title = "Restaurado de la papelera",
+                        detail = "${target.type.label} · ${target.name}",
+                        cipherId = target.id,
+                        cipherName = target.name
+                    )
                     return@runCatching
                 }
 
@@ -1291,7 +1772,8 @@ class VaultRepository(
                             operation = MutationOperation.RESTORE_CIPHER,
                             targetId = cipherId,
                             payloadJson = "{}",
-                            createdAtMs = System.currentTimeMillis()
+                            createdAtMs = System.currentTimeMillis(),
+                            baseRevisionDate = target.revisionDate.takeIf { it.isNotBlank() }
                         )
                         vaultDao.upsertPendingAndCacheCipher(entity, mutation)
                     }
@@ -1299,6 +1781,15 @@ class VaultRepository(
                     vaultDao.upsertCipher(entity)
                 }
                 _ciphers.value = _ciphers.value.map { if (it.id == cipherId) updated else it }
+                recordActivity(
+                    category = ActivityCategory.CREDENTIAL,
+                    action = ActivityAction.CIPHER_RESTORED,
+                    title = if (needsQueue) "Restaurado (en cola)" else "Restaurado de la papelera",
+                    detail = "${target.type.label} · ${target.name}",
+                    cipherId = target.id,
+                    cipherName = target.name,
+                    isOfflineQueued = needsQueue
+                )
             }
         } finally {
             keys.wipe()
@@ -1310,12 +1801,24 @@ class VaultRepository(
             ?: return@withContext Result.failure(IllegalStateException("Bóveda bloqueada"))
 
         runCatching {
+            val targetCipher = _ciphers.value.firstOrNull { it.id == cipherId }
+
             if (session.isDemoMode) {
                 deleteBlobsForCipher(cipherId)
                 vaultDao.deleteCipher(cipherId)
                 _ciphers.value = _ciphers.value.filterNot { it.id == cipherId }
+                recordActivity(
+                    category = ActivityCategory.CREDENTIAL,
+                    action = ActivityAction.CIPHER_HARD_DELETED,
+                    title = "Eliminado permanentemente",
+                    detail = "${targetCipher?.type?.label ?: "Elemento"} · ${targetCipher?.name ?: cipherId}",
+                    cipherId = cipherId,
+                    cipherName = targetCipher?.name
+                )
                 return@runCatching
             }
+
+            val baselineRevision = targetCipher?.revisionDate?.takeIf { it.isNotBlank() }
 
             val isLocalOnly = cipherId.startsWith(LOCAL_CIPHER_PREFIX) ||
                 vaultDao.getPendingMutationsForTarget(cipherId).any {
@@ -1327,6 +1830,14 @@ class VaultRepository(
                 deleteBlobsForCipher(cipherId)
                 vaultDao.upsertPendingAndDeleteCipher(cipherId, mutation = null)
                 _ciphers.value = _ciphers.value.filterNot { it.id == cipherId }
+                recordActivity(
+                    category = ActivityCategory.CREDENTIAL,
+                    action = ActivityAction.CIPHER_HARD_DELETED,
+                    title = "Eliminado permanentemente",
+                    detail = "${targetCipher?.type?.label ?: "Elemento"} · ${targetCipher?.name ?: cipherId}",
+                    cipherId = cipherId,
+                    cipherName = targetCipher?.name
+                )
                 return@runCatching
             }
 
@@ -1357,17 +1868,33 @@ class VaultRepository(
                     operation = MutationOperation.HARD_DELETE_CIPHER,
                     targetId = cipherId,
                     payloadJson = "{}",
-                    createdAtMs = System.currentTimeMillis()
+                    createdAtMs = System.currentTimeMillis(),
+                    baseRevisionDate = baselineRevision
                 )
                 vaultDao.upsertPendingAndDeleteCipher(cipherId, mutation)
             } else {
                 vaultDao.upsertPendingAndDeleteCipher(cipherId, mutation = null)
             }
             _ciphers.value = _ciphers.value.filterNot { it.id == cipherId }
+            recordActivity(
+                category = ActivityCategory.CREDENTIAL,
+                action = ActivityAction.CIPHER_HARD_DELETED,
+                title = if (needsQueue) "Eliminado (en cola)" else "Eliminado permanentemente",
+                detail = "${targetCipher?.type?.label ?: "Elemento"} · ${targetCipher?.name ?: cipherId}",
+                cipherId = cipherId,
+                cipherName = targetCipher?.name,
+                isOfflineQueued = needsQueue
+            )
         }
     }
 
-    suspend fun createFolder(name: String): Result<VaultFolder> = withContext(Dispatchers.IO) {
+    suspend fun createFolder(name: String): Result<VaultFolder> =
+        createFolderInternal(name, suppressActivityLog = false)
+
+    private suspend fun createFolderInternal(
+        name: String,
+        suppressActivityLog: Boolean = false
+    ): Result<VaultFolder> = withContext(Dispatchers.IO) {
         val session = (_authState.value as? AuthState.Unlocked)?.session
             ?: return@withContext Result.failure(IllegalStateException("Bóveda bloqueada"))
         val keys = snapshotVaultKeys()
@@ -1385,6 +1912,14 @@ class VaultRepository(
                     vaultDao.upsertFolder(CachedFolderEntity(id = folderId, encryptedName = encName))
                     val created = VaultFolder(id = folderId, name = cleanName)
                     _folders.value = (_folders.value + created).sortedBy { it.name.lowercase() }
+                    if (!suppressActivityLog) {
+                        recordActivity(
+                            category = ActivityCategory.FOLDER,
+                            action = ActivityAction.FOLDER_CREATED,
+                            title = "Carpeta creada",
+                            detail = "\"$cleanName\""
+                        )
+                    }
                     return@runCatching created
                 }
 
@@ -1434,6 +1969,16 @@ class VaultRepository(
                 vaultDao.upsertFolder(CachedFolderEntity(id = folderId, encryptedName = encName))
                 val created = VaultFolder(id = folderId, name = cleanName)
                 _folders.value = (_folders.value + created).sortedBy { it.name.lowercase() }
+                val queuedOffline = folderId.startsWith(LOCAL_FOLDER_PREFIX)
+                if (!suppressActivityLog) {
+                    recordActivity(
+                        category = ActivityCategory.FOLDER,
+                        action = ActivityAction.FOLDER_CREATED,
+                        title = if (queuedOffline) "Carpeta creada (en cola)" else "Carpeta creada",
+                        detail = "\"$cleanName\"",
+                        isOfflineQueued = queuedOffline
+                    )
+                }
                 created
             }
         } finally {
@@ -1446,6 +1991,9 @@ class VaultRepository(
             ?: return@withContext Result.failure(IllegalStateException("Bóveda bloqueada"))
 
         runCatching {
+            val folderName = _folders.value.firstOrNull { it.id == folderId }?.name ?: "Carpeta"
+            var queuedOffline = false
+
             if (!session.isDemoMode) {
                 val isLocalOnly = folderId.startsWith(LOCAL_FOLDER_PREFIX) ||
                     vaultDao.getPendingMutationsForTarget(folderId).any {
@@ -1475,6 +2023,7 @@ class VaultRepository(
                         } ?: false
                     }
                     if (needsQueue) {
+                        queuedOffline = true
                         vaultDao.deletePendingMutationsForTarget(folderId)
                         vaultDao.upsertPendingMutation(
                             PendingMutationEntity(
@@ -1493,10 +2042,18 @@ class VaultRepository(
             _ciphers.value = _ciphers.value.map {
                 if (it.folderId == folderId) it.copy(folderId = null) else it
             }
+            recordActivity(
+                category = ActivityCategory.FOLDER,
+                action = ActivityAction.FOLDER_DELETED,
+                title = if (queuedOffline) "Carpeta eliminada (en cola)" else "Carpeta eliminada",
+                detail = "\"$folderName\"",
+                isOfflineQueued = queuedOffline
+            )
         }
     }
 
     fun lockVault() {
+        val wasUnlocked = _authState.value is AuthState.Unlocked
         setVaultKeys(null)
         _ciphers.value = emptyList()
         _folders.value = emptyList()
@@ -1507,6 +2064,16 @@ class VaultRepository(
             else -> null
         }
         _authState.value = if (session != null) AuthState.Locked(session) else AuthState.Unauthenticated
+        if (wasUnlocked && session != null) {
+            logScope.launch {
+                recordActivity(
+                    category = ActivityCategory.AUTH,
+                    action = ActivityAction.LOCK_VAULT,
+                    title = "Bóveda bloqueada",
+                    detail = "Cierre por usuario o tiempo de inactividad (${session.email})"
+                )
+            }
+        }
     }
 
     suspend fun signOut() = withContext(Dispatchers.IO) {
@@ -1544,19 +2111,25 @@ class VaultRepository(
             )
         }
 
+        val pendingTargets = vaultDao.getPendingMutations().mapTo(HashSet()) { it.targetId }
+
         val existingCiphers = vaultDao.getAllCiphers().associateBy { it.id }
         val incomingCipherIds = cipherEntities.mapTo(HashSet(cipherEntities.size)) { it.id }
         val ciphersToUpsert = cipherEntities.filter { incoming ->
-            existingCiphers[incoming.id] != incoming
+            incoming.id !in pendingTargets && existingCiphers[incoming.id] != incoming
         }
-        val cipherIdsToDelete = existingCiphers.keys.filter { it !in incomingCipherIds }
+        val cipherIdsToDelete = existingCiphers.keys.filter {
+            it !in incomingCipherIds && it !in pendingTargets
+        }
 
         val existingFolders = vaultDao.getAllFolders().associateBy { it.id }
         val incomingFolderIds = folderEntities.mapTo(HashSet(folderEntities.size)) { it.id }
         val foldersToUpsert = folderEntities.filter { incoming ->
-            existingFolders[incoming.id] != incoming
+            incoming.id !in pendingTargets && existingFolders[incoming.id] != incoming
         }
-        val folderIdsToDelete = existingFolders.keys.filter { it !in incomingFolderIds }
+        val folderIdsToDelete = existingFolders.keys.filter {
+            it !in incomingFolderIds && it !in pendingTargets
+        }
 
         if (ciphersToUpsert.isNotEmpty() || cipherIdsToDelete.isNotEmpty() ||
             foldersToUpsert.isNotEmpty() || folderIdsToDelete.isNotEmpty()
@@ -1569,19 +2142,23 @@ class VaultRepository(
             )
         }
 
-        val decryptedFolders = folderDtos.map { dto ->
-            VaultFolder(
-                id = dto.id,
-                name = BitwardenCrypto.decryptString(dto.name, keys).ifBlank { "Carpeta" }
-            )
-        }.sortedBy { it.name.lowercase() }
+        if (pendingTargets.isEmpty()) {
+            val decryptedFolders = folderDtos.map { dto ->
+                VaultFolder(
+                    id = dto.id,
+                    name = BitwardenCrypto.decryptString(dto.name, keys).ifBlank { "Carpeta" }
+                )
+            }.sortedBy { it.name.lowercase() }
 
-        val decryptedCiphers = cipherDtos.map { dto ->
-            VaultCryptoMapper.decryptCipherDto(dto, keys)
-        }.sortedBy { it.name.lowercase() }
+            val decryptedCiphers = cipherDtos.map { dto ->
+                VaultCryptoMapper.decryptCipherDto(dto, keys)
+            }.sortedBy { it.name.lowercase() }
 
-        _folders.value = decryptedFolders
-        _ciphers.value = decryptedCiphers
+            _folders.value = decryptedFolders
+            _ciphers.value = decryptedCiphers
+        } else {
+            loadAndDecryptFromRoom(keys)
+        }
     }
 
     private suspend fun loadAndDecryptFromRoom(keys: SymmetricKeys) {
@@ -1697,6 +2274,74 @@ class VaultRepository(
     private fun clearAllAttachmentBlobs() {
         attachmentsDir?.listFiles()?.forEach { it.delete() }
     }
+
+    private suspend fun logCipherSaveActivity(
+        cipher: VaultCipher,
+        isNew: Boolean,
+        isOfflineQueued: Boolean,
+        overrideAction: String?
+    ) {
+        val action = overrideAction ?: if (isNew) ActivityAction.CIPHER_CREATED else ActivityAction.CIPHER_UPDATED
+        val title = when (action) {
+            ActivityAction.CIPHER_FAVORITED -> if (isOfflineQueued) "Marcado como favorito (en cola)" else "Marcado como favorito"
+            ActivityAction.CIPHER_UNFAVORITED -> if (isOfflineQueued) "Quitado de favoritos (en cola)" else "Quitado de favoritos"
+            ActivityAction.CIPHER_CREATED -> if (isOfflineQueued) "Credencial guardada (en cola)" else "Credencial creada"
+            else -> if (isOfflineQueued) "Credencial editada (en cola)" else "Credencial actualizada"
+        }
+        recordActivity(
+            category = ActivityCategory.CREDENTIAL,
+            action = action,
+            title = title,
+            detail = "${cipher.type.label} · ${cipher.name}",
+            cipherId = cipher.id,
+            cipherName = cipher.name,
+            isOfflineQueued = isOfflineQueued
+        )
+    }
+
+    private suspend fun recordActivity(
+        category: String,
+        action: String,
+        title: String,
+        detail: String,
+        cipherId: String? = null,
+        cipherName: String? = null,
+        isSuccess: Boolean = true,
+        isOfflineQueued: Boolean = false
+    ) {
+        runCatching {
+            vaultDao.appendActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    category = category,
+                    action = action,
+                    title = title,
+                    detail = detail,
+                    cipherId = cipherId,
+                    cipherName = cipherName,
+                    isSuccess = isSuccess,
+                    isOfflineQueued = isOfflineQueued,
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun ActivityLogEntity.toModel(): ActivityLogEntry = ActivityLogEntry(
+        id = id,
+        category = category,
+        action = action,
+        title = title,
+        detail = detail,
+        cipherId = cipherId,
+        cipherName = cipherName,
+        isSuccess = isSuccess,
+        isOfflineQueued = isOfflineQueued,
+        timestampMs = timestampMs
+    )
+
+    private fun safeHostLabel(serverUrl: String): String =
+        runCatching { URI(serverUrl).host ?: serverUrl }.getOrDefault(serverUrl)
 
     private class HttpRetryException(val code: Int, message: String) : IllegalStateException(message)
 }

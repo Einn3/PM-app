@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,12 +32,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
@@ -114,7 +117,10 @@ fun SettingsScreen(
     onExportJson: () -> String = { "{}" },
     onExportCsv: () -> String = { "" },
     onImportBackup: (String) -> Unit = {},
-    onBackupFeedback: (String) -> Unit = {}
+    onBackupFeedback: (String) -> Unit = {},
+    activityLogCount: Int = 0,
+    onOpenActivityLog: () -> Unit = {},
+    onBackupExported: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = rememberHapticController()
@@ -137,6 +143,7 @@ fun SettingsScreen(
                 out.write(payload.toByteArray(StandardCharsets.UTF_8))
             } ?: error("No se pudo abrir el archivo de destino.")
         }.onSuccess {
+            onBackupExported("JSON")
             onBackupFeedback("Bóveda exportada en JSON")
         }.onFailure { err ->
             onBackupFeedback(err.message ?: "Error al exportar JSON")
@@ -153,6 +160,7 @@ fun SettingsScreen(
                 out.write(payload.toByteArray(StandardCharsets.UTF_8))
             } ?: error("No se pudo abrir el archivo de destino.")
         }.onSuccess {
+            onBackupExported("CSV")
             onBackupFeedback("Bóveda exportada en CSV")
         }.onFailure { err ->
             onBackupFeedback(err.message ?: "Error al exportar CSV")
@@ -469,6 +477,70 @@ fun SettingsScreen(
                                 Text("Carpetas (${folders.size})")
                             }
                         }
+                    }
+                }
+            }
+
+            // Activity Log Card
+            item {
+                val activityInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .staggeredEntrance(1)
+                        .fillMaxWidth()
+                        .bouncyPress(activityInteraction)
+                        .clickable(
+                            interactionSource = activityInteraction,
+                            indication = null,
+                            onClick = {
+                                haptics.tap()
+                                onOpenActivityLog()
+                            }
+                        )
+                        .testTag("settings_activity_log_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Registro de actividad",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (activityLogCount == 0) {
+                                    "Historial de accesos, cambios y sincronizaciones"
+                                } else {
+                                    "$activityLogCount evento(s) registrados localmente"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Abrir registro de actividad",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
