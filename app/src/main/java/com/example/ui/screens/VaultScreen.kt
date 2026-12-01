@@ -117,7 +117,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -178,7 +178,7 @@ fun VaultScreen(
         runCatching { URI(session.serverUrl).host ?: session.serverUrl }.getOrDefault(session.serverUrl)
     }
 
-    val spinAngle = rememberSyncSpinAngle(isSyncing = state.isSyncing)
+    val spinAngle: () -> Float = rememberSyncSpinAngle(isSyncing = state.isSyncing)
 
     val selectedCipher = remember(state.selectedCipherId, state.ciphers) {
         state.ciphers.firstOrNull { it.id == state.selectedCipherId }
@@ -319,7 +319,7 @@ private fun VaultListPane(
     session: ServerSession,
     state: VaultUiState,
     showFavicons: Boolean,
-    spinAngle: Float,
+    spinAngle: () -> Float,
     onSearchChange: (String) -> Unit,
     onFilterChange: (VaultFilter) -> Unit,
     onFolderChange: (String?) -> Unit,
@@ -454,7 +454,7 @@ private fun VaultListPane(
                                 Icon(
                                     imageVector = Icons.Rounded.Sync,
                                     contentDescription = stringResource(R.string.sync_now),
-                                    modifier = Modifier.rotate(spinAngle)
+                                    modifier = Modifier.graphicsLayer { rotationZ = spinAngle() }
                                 )
                             }
                         }
@@ -847,7 +847,7 @@ private fun VaultListPane(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(state.filteredCiphers, key = { it.id }) { item ->
+                    items(state.filteredCiphers, key = { it.id }, contentType = { "cipher_row" }) { item ->
                         SwipeableVaultCipherRow(
                             cipher = item,
                             selected = item.id == state.selectedCipherId,
@@ -1092,11 +1092,7 @@ private fun VaultCipherCard(
         else -> false
     }
 
-    val cardRadius by animateDpAsState(
-        targetValue = if (selected) 30.dp else 22.dp,
-        animationSpec = ExpressiveMotion.bouncySpring(),
-        label = "cardRadius"
-    )
+    val cardShape = remember(selected) { RoundedCornerShape(if (selected) 30.dp else 22.dp) }
     val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
@@ -1105,11 +1101,11 @@ private fun VaultCipherCard(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        shape = RoundedCornerShape(cardRadius),
+        shape = cardShape,
         modifier = modifier
             .fillMaxWidth()
             .bouncyPress(interactionSource, pressedScale = 0.97f)
-            .clip(RoundedCornerShape(cardRadius))
+            .clip(cardShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(),
@@ -1587,11 +1583,18 @@ private fun primaryCopyForCipher(cipher: VaultCipher): Triple<String, String, Bo
     }
 }
 
+private val NoSpin: () -> Float = { 0f }
+
+/**
+ * Returns a lambda instead of a Float so the animated value is only read in the
+ * graphicsLayer (draw phase). Returning the Float would invalidate the whole
+ * VaultScreen on every frame while syncing.
+ */
 @Composable
-private fun rememberSyncSpinAngle(isSyncing: Boolean): Float {
-    if (!isSyncing) return 0f
+private fun rememberSyncSpinAngle(isSyncing: Boolean): () -> Float {
+    if (!isSyncing) return NoSpin
     val infiniteTransition = rememberInfiniteTransition(label = "syncSpin")
-    val angle by infiniteTransition.animateFloat(
+    val angle = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -1600,6 +1603,6 @@ private fun rememberSyncSpinAngle(isSyncing: Boolean): Float {
         ),
         label = "spinAngle"
     )
-    return angle
+    return remember(angle) { { angle.value } }
 }
 

@@ -304,21 +304,12 @@ fun AnimatedCopyIconButton(
         },
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
-        AnimatedContent(
-            targetState = justCopied,
-            transitionSpec = {
-                (scaleIn(initialScale = 0.6f, animationSpec = ExpressiveMotion.bouncySpring()) + fadeIn()) togetherWith
-                    (scaleOut(targetScale = 0.6f) + fadeOut())
-            },
-            label = "copyIconMorph"
-        ) { copied ->
-            Icon(
-                imageVector = if (copied) Icons.Rounded.Check else defaultIcon,
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Icon(
+            imageVector = if (justCopied) Icons.Rounded.Check else defaultIcon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
