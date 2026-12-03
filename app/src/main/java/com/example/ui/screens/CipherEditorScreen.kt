@@ -272,7 +272,7 @@ fun CipherEditorScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Cancelar")
                 }
                 Text(
-                    text = if (isNew) "Nuevo elemento" else "Editar datos",
+                    text = if (isNew) "Nuevo: ${type.label}" else "Editar datos",
                     style = MaterialTheme.typography.titleLarge
                 )
             }
@@ -416,49 +416,6 @@ fun CipherEditorScreen(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (isNew) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CipherType.entries.forEach { option ->
-                            val optionIcon = when (option) {
-                                CipherType.LOGIN -> Icons.Rounded.Key
-                                CipherType.SECURE_NOTE -> Icons.Rounded.Description
-                                CipherType.CARD -> Icons.Rounded.CreditCard
-                                CipherType.IDENTITY -> Icons.Rounded.Badge
-                                CipherType.SSH_KEY -> Icons.Rounded.Terminal
-                                CipherType.WIFI -> Icons.Rounded.Wifi
-                                CipherType.API_KEY -> Icons.Rounded.Code
-                                CipherType.DATABASE -> Icons.Rounded.Storage
-                                CipherType.SOFTWARE_LICENSE -> Icons.Rounded.WorkspacePremium
-                                CipherType.CRYPTO_WALLET -> Icons.Rounded.AccountBalanceWallet
-                                CipherType.DOCUMENT -> Icons.Rounded.Article
-                            }
-                            FilterChip(
-                                selected = type == option,
-                                onClick = {
-                                    haptics.tap()
-                                    type = option
-                                },
-                                leadingIcon = {
-                                    Icon(optionIcon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                shape = CircleShape,
-                                label = {
-                                    Text(
-                                        text = option.label,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("editor_type_${option.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(26.dp),

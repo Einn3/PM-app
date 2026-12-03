@@ -525,8 +525,10 @@ private fun UnlockedAppShell(
                                     },
                                     onSync = viewModel::syncVault,
                                     onLock = viewModel::lockVault,
-                                    onCreateNew = {
-                                        viewModel.clearEditorPrefill()
+                                    onCreateNew = { chosenType ->
+                                        viewModel.setEditorPrefill(
+                                            VaultCipher(id = "", type = chosenType, name = "")
+                                        )
                                         navController.navigate(Routes.editor(null))
                                     },
                                     onEditCipher = { cipher ->
