@@ -1,11 +1,11 @@
-# Política de privacidad (borrador)
+# Política de privacidad de Trazos (borrador)
 
 > Borrador basado en el código de la app. Revísalo y ajústalo antes de publicarlo; no es asesoría legal.
 
 **Última actualización:** _(fecha)_ · **Contacto:** _(tu correo)_
 
 ## Qué hace la app
-Es un cliente para gestionar contraseñas y otros secretos guardados en **tu propio servidor NodeWarden**.
+Trazos es una app para gestionar contraseñas y otros secretos guardados en **tu propio servidor NodeWarden**.
 
 ## Datos
 - La app se conecta únicamente al servidor que tú configuras. **El desarrollador no opera servidores, no recibe ni almacena tus datos.**

@@ -27,7 +27,7 @@ object DemoVaultFixtures {
     const val DEMO_SERVER = "https://boveda.ejemplo.workers.dev"
     const val DEMO_ATTACHMENT_ID = "demo-att-ssh-recovery"
     const val DEMO_ATTACHMENT_CONTENT =
-        "# NodeWarden · Archivo de ejemplo cifrado\n" +
+        "# Trazos · Archivo de ejemplo cifrado\n" +
             "Host: vps.estudio-brisa.dev\n" +
             "Usuario: deploy\n" +
             "Puerto SSH: 2222\n" +
@@ -170,7 +170,7 @@ object DemoVaultFixtures {
                 type = CipherType.API_KEY,
                 folderId = "folder-dev",
                 name = "Cloudflare Workers API",
-                notes = "Token para deploy automático de NodeWarden.",
+                notes = "Token para deploy automático de Trazos.",
                 favorite = false,
                 revisionDate = now,
                 creationDate = now,

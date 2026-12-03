@@ -848,7 +848,7 @@ fun CipherEditorScreen(
                                             onClick = {
                                                 haptics.confirm()
                                                 val comment = name.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "-")
-                                                    .ifBlank { "nodewarden@android" }
+                                                    .ifBlank { "trazos@android" }
                                                 val pair = SshKeyGenerator.generateKeyPair(sshAlgorithm, comment)
                                                 sshPublicKey = pair.publicKey
                                                 sshPrivateKey = pair.privateKey

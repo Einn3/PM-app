@@ -1,6 +1,6 @@
 {
-  "name": "NodeWarden",
-  "description": "Cliente Material Design 3 moderno y fluido para gestionar tus credenciales en NodeWarden (Cloudflare Workers).",
+  "name": "Trazos",
+  "description": "Cliente Material Design 3 moderno y fluido para gestionar tus credenciales. Requiere un servidor NodeWarden.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

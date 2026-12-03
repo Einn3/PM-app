@@ -159,7 +159,7 @@ fun LockScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_welcome_art),
-                        contentDescription = "Ilustración de bóveda protegida NodeWarden",
+                        contentDescription = "Ilustración de bóveda protegida Trazos",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -195,7 +195,7 @@ fun LockScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "NodeWarden",
+                                text = "Trazos",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold

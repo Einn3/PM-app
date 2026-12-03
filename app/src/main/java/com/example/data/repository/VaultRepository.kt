@@ -225,7 +225,7 @@ class VaultRepository(
                 "client_id" to "mobile",
                 "deviceType" to "0",
                 "deviceIdentifier" to deviceId,
-                "deviceName" to "NodeWarden Android"
+                "deviceName" to "Trazos Android"
             )
             if (!twoFactorCode.isNullOrBlank()) {
                 fields["twoFactorToken"] = twoFactorCode.trim()

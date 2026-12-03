@@ -27,9 +27,9 @@ object SshKeyGenerator {
 
     fun generateKeyPair(
         algorithm: SshKeyAlgorithm = SshKeyAlgorithm.ECDSA_P256,
-        comment: String = "nodewarden@android"
+        comment: String = "trazos@android"
     ): GeneratedSshKeyPair {
-        val cleanComment = comment.trim().ifBlank { "nodewarden@android" }
+        val cleanComment = comment.trim().ifBlank { "trazos@android" }
         return when (algorithm) {
             SshKeyAlgorithm.ECDSA_P256 -> generateEcdsaP256(cleanComment)
             SshKeyAlgorithm.RSA_2048 -> generateRsa2048(cleanComment)

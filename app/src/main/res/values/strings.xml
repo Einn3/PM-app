@@ -1,12 +1,12 @@
 <resources>
-    <string name="app_name">NodeWarden</string>
+    <string name="app_name">Trazos</string>
     <string name="nav_vault">Mis claves</string>
     <string name="nav_generator">Crear clave</string>
     <string name="nav_health">Chequeo</string>
     <string name="nav_settings">Ajustes</string>
     <string name="login_title">¡Hola! Tu bóveda personal</string>
-    <string name="login_subtitle">Guarda tus contraseñas, tarjetas y notas en un solo lugar con tu nube NodeWarden.</string>
-    <string name="server_url_label">Dirección de tu nube NodeWarden</string>
+    <string name="login_subtitle">Guarda tus contraseñas, tarjetas y notas en un solo lugar. Necesitas un servidor NodeWarden para conectarte.</string>
+    <string name="server_url_label">Dirección de tu servidor</string>
     <string name="server_url_placeholder">https://mi-boveda.workers.dev</string>
     <string name="email_label">Tu correo electrónico</string>
     <string name="master_password_label">Tu contraseña maestra</string>
