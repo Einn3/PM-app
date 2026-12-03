@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.cipherTypeIcon
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -179,7 +180,7 @@ fun VaultScreen(
     onCopyTotp: (VaultCipher) -> Unit,
     onSync: () -> Unit,
     onLock: () -> Unit,
-    onCreateNew: () -> Unit,
+    onCreateNew: (CipherType) -> Unit,
     onEditCipher: (VaultCipher) -> Unit,
     onToggleFavorite: (VaultCipher) -> Unit,
     onSoftDelete: (String) -> Unit,
@@ -319,23 +320,45 @@ fun VaultScreen(
         }
 
         val fabInteraction = remember { MutableInteractionSource() }
-        ExtendedFloatingActionButton(
-            onClick = {
-                haptics.confirm()
-                onCreateNew()
-            },
-            interactionSource = fabInteraction,
-            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-            text = { Text("Nueva") },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = RoundedCornerShape(22.dp),
+        var showTypeMenu by remember { mutableStateOf(false) }
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 20.dp, bottom = bottomNavInset + navBarBottomPadding + 18.dp)
-                .bouncyPress(fabInteraction, pressedScale = 0.94f)
-                .testTag("add_cipher_fab")
-        )
+        ) {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    haptics.confirm()
+                    showTypeMenu = true
+                },
+                interactionSource = fabInteraction,
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Nueva") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .bouncyPress(fabInteraction, pressedScale = 0.94f)
+                    .testTag("add_cipher_fab")
+            )
+            DropdownMenu(
+                expanded = showTypeMenu,
+                onDismissRequest = { showTypeMenu = false }
+            ) {
+                CipherType.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        leadingIcon = { Icon(cipherTypeIcon(option), contentDescription = null) },
+                        onClick = {
+                            showTypeMenu = false
+                            haptics.confirm()
+                            onCreateNew(option)
+                        },
+                        modifier = Modifier.testTag("new_type_${option.name.lowercase()}")
+                    )
+                }
+            }
+        }
     }
 }
 
