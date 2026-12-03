@@ -13,6 +13,7 @@ Es un cliente para gestionar contraseñas y otros secretos guardados en **tu pro
 - Una copia cifrada de tu bóveda y los datos de sesión se guardan en el dispositivo para uso sin conexión.
 - Si activas los íconos de sitios, la app los pide **a tu propio servidor**, no a terceros.
 - La app no incluye SDKs de analítica, publicidad ni rastreo.
+- La app guarda en el dispositivo un **registro de actividad** (tipo de acción, tipo de elemento, hora, y el correo y servidor al iniciar sesión). **No guarda contraseñas ni nombres de elementos, carpetas o archivos.** Se borra al cerrar sesión.
 
 ## Permisos
 - **Internet / estado de red:** sincronizar con tu servidor.

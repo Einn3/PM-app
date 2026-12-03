@@ -887,9 +887,8 @@ class VaultRepository(
                                     category = ActivityCategory.SYNC,
                                     action = ActivityAction.CONFLICT_RESOLVED,
                                     title = "Conflicto resuelto (copia conservada)",
-                                    detail = "Se mantuvo la versión del servidor y una copia local de \"${localCipher?.name ?: effectiveTargetId}\"",
+                                    detail = "Se mantuvo la versión del servidor y una copia local",
                                     cipherId = effectiveTargetId,
-                                    cipherName = localCipher?.name
                                 )
                             }
 
@@ -915,9 +914,8 @@ class VaultRepository(
                                     category = ActivityCategory.SYNC,
                                     action = ActivityAction.CONFLICT_RESOLVED,
                                     title = "Elemento recreado tras conflicto",
-                                    detail = "No figuraba en el servidor y se subió como nuevo (${localCipher?.name ?: recreatedDto.id})",
+                                    detail = "No figuraba en el servidor y se subió como nuevo",
                                     cipherId = recreatedDto.id,
-                                    cipherName = localCipher?.name
                                 )
                             }
 
@@ -948,9 +946,8 @@ class VaultRepository(
                                             category = ActivityCategory.SYNC,
                                             action = ActivityAction.CONFLICT_RESOLVED,
                                             title = "Elemento recreado en nube",
-                                            detail = "La credencial faltaba en el servidor y se recreó (${localCipher?.name ?: recreatedDto.id})",
+                                            detail = "La credencial faltaba en el servidor y se recreó",
                                             cipherId = recreatedDto.id,
-                                            cipherName = localCipher?.name
                                         )
                                     }
                                     resp.isSuccessful && resp.body() != null -> {
@@ -993,9 +990,8 @@ class VaultRepository(
                                     category = ActivityCategory.SYNC,
                                     action = ActivityAction.CONFLICT_RESOLVED,
                                     title = "Borrado omitido por conflicto",
-                                    detail = "Se conservó la edición más reciente del servidor (${remoteName ?: effectiveTargetId})",
+                                    detail = "Se conservó la edición más reciente del servidor",
                                     cipherId = effectiveTargetId,
-                                    cipherName = remoteName
                                 )
                             }
                             DeleteConflictResolution.APPLY_DELETE -> {
@@ -1060,9 +1056,8 @@ class VaultRepository(
                                     category = ActivityCategory.SYNC,
                                     action = ActivityAction.CONFLICT_RESOLVED,
                                     title = "Borrado definitivo cancelado por conflicto",
-                                    detail = "El servidor tenía cambios más recientes y se restauró (${remoteName ?: effectiveTargetId})",
+                                    detail = "El servidor tenía cambios más recientes y se restauró",
                                     cipherId = effectiveTargetId,
-                                    cipherName = remoteName
                                 )
                             }
                             DeleteConflictResolution.APPLY_DELETE -> {
@@ -1448,9 +1443,8 @@ class VaultRepository(
                     category = ActivityCategory.CREDENTIAL,
                     action = ActivityAction.ATTACHMENT_UPLOADED,
                     title = "Archivo adjunto cifrado",
-                    detail = "\"$cleanName\" en ${updatedCipher.name}",
+                    detail = updatedCipher.type.label,
                     cipherId = updatedCipher.id,
-                    cipherName = updatedCipher.name
                 )
                 updatedCipher
             }
@@ -1608,9 +1602,8 @@ class VaultRepository(
                     category = ActivityCategory.CREDENTIAL,
                     action = ActivityAction.ATTACHMENT_DELETED,
                     title = "Archivo adjunto eliminado",
-                    detail = "\"$removedName\" de ${updatedCipher.name}",
+                    detail = updatedCipher.type.label,
                     cipherId = updatedCipher.id,
-                    cipherName = updatedCipher.name
                 )
                 updatedCipher
             }
@@ -1651,9 +1644,8 @@ class VaultRepository(
                         category = ActivityCategory.CREDENTIAL,
                         action = ActivityAction.CIPHER_SOFT_DELETED,
                         title = "Movido a la papelera",
-                        detail = "${target.type.label} · ${target.name}",
+                        detail = target.type.label,
                         cipherId = target.id,
-                        cipherName = target.name
                     )
                     return@runCatching
                 }
@@ -1701,9 +1693,8 @@ class VaultRepository(
                     category = ActivityCategory.CREDENTIAL,
                     action = ActivityAction.CIPHER_SOFT_DELETED,
                     title = if (needsQueue) "Movido a papelera (en cola)" else "Movido a la papelera",
-                    detail = "${target.type.label} · ${target.name}",
+                    detail = target.type.label,
                     cipherId = target.id,
-                    cipherName = target.name,
                     isOfflineQueued = needsQueue
                 )
             }
@@ -1734,9 +1725,8 @@ class VaultRepository(
                         category = ActivityCategory.CREDENTIAL,
                         action = ActivityAction.CIPHER_RESTORED,
                         title = "Restaurado de la papelera",
-                        detail = "${target.type.label} · ${target.name}",
+                        detail = target.type.label,
                         cipherId = target.id,
-                        cipherName = target.name
                     )
                     return@runCatching
                 }
@@ -1785,9 +1775,8 @@ class VaultRepository(
                     category = ActivityCategory.CREDENTIAL,
                     action = ActivityAction.CIPHER_RESTORED,
                     title = if (needsQueue) "Restaurado (en cola)" else "Restaurado de la papelera",
-                    detail = "${target.type.label} · ${target.name}",
+                    detail = target.type.label,
                     cipherId = target.id,
-                    cipherName = target.name,
                     isOfflineQueued = needsQueue
                 )
             }
@@ -1811,9 +1800,8 @@ class VaultRepository(
                     category = ActivityCategory.CREDENTIAL,
                     action = ActivityAction.CIPHER_HARD_DELETED,
                     title = "Eliminado permanentemente",
-                    detail = "${targetCipher?.type?.label ?: "Elemento"} · ${targetCipher?.name ?: cipherId}",
+                    detail = (targetCipher?.type?.label ?: "Elemento"),
                     cipherId = cipherId,
-                    cipherName = targetCipher?.name
                 )
                 return@runCatching
             }
@@ -1834,9 +1822,8 @@ class VaultRepository(
                     category = ActivityCategory.CREDENTIAL,
                     action = ActivityAction.CIPHER_HARD_DELETED,
                     title = "Eliminado permanentemente",
-                    detail = "${targetCipher?.type?.label ?: "Elemento"} · ${targetCipher?.name ?: cipherId}",
+                    detail = (targetCipher?.type?.label ?: "Elemento"),
                     cipherId = cipherId,
-                    cipherName = targetCipher?.name
                 )
                 return@runCatching
             }
@@ -1880,9 +1867,8 @@ class VaultRepository(
                 category = ActivityCategory.CREDENTIAL,
                 action = ActivityAction.CIPHER_HARD_DELETED,
                 title = if (needsQueue) "Eliminado (en cola)" else "Eliminado permanentemente",
-                detail = "${targetCipher?.type?.label ?: "Elemento"} · ${targetCipher?.name ?: cipherId}",
+                detail = (targetCipher?.type?.label ?: "Elemento"),
                 cipherId = cipherId,
-                cipherName = targetCipher?.name,
                 isOfflineQueued = needsQueue
             )
         }
@@ -1917,7 +1903,7 @@ class VaultRepository(
                             category = ActivityCategory.FOLDER,
                             action = ActivityAction.FOLDER_CREATED,
                             title = "Carpeta creada",
-                            detail = "\"$cleanName\""
+                            detail = "Carpeta de la bóveda"
                         )
                     }
                     return@runCatching created
@@ -1975,7 +1961,7 @@ class VaultRepository(
                         category = ActivityCategory.FOLDER,
                         action = ActivityAction.FOLDER_CREATED,
                         title = if (queuedOffline) "Carpeta creada (en cola)" else "Carpeta creada",
-                        detail = "\"$cleanName\"",
+                        detail = "Carpeta de la bóveda",
                         isOfflineQueued = queuedOffline
                     )
                 }
@@ -2046,7 +2032,7 @@ class VaultRepository(
                 category = ActivityCategory.FOLDER,
                 action = ActivityAction.FOLDER_DELETED,
                 title = if (queuedOffline) "Carpeta eliminada (en cola)" else "Carpeta eliminada",
-                detail = "\"$folderName\"",
+                detail = "Carpeta de la bóveda",
                 isOfflineQueued = queuedOffline
             )
         }
@@ -2292,9 +2278,8 @@ class VaultRepository(
             category = ActivityCategory.CREDENTIAL,
             action = action,
             title = title,
-            detail = "${cipher.type.label} · ${cipher.name}",
+            detail = cipher.type.label,
             cipherId = cipher.id,
-            cipherName = cipher.name,
             isOfflineQueued = isOfflineQueued
         )
     }
@@ -2305,7 +2290,6 @@ class VaultRepository(
         title: String,
         detail: String,
         cipherId: String? = null,
-        cipherName: String? = null,
         isSuccess: Boolean = true,
         isOfflineQueued: Boolean = false
     ) {
@@ -2318,7 +2302,7 @@ class VaultRepository(
                     title = title,
                     detail = detail,
                     cipherId = cipherId,
-                    cipherName = cipherName,
+                    cipherName = null, // item names are never stored in plaintext
                     isSuccess = isSuccess,
                     isOfflineQueued = isOfflineQueued,
                     timestampMs = System.currentTimeMillis()
