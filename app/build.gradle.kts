@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.einn3.nodewarden"
+    applicationId = "com.einn3.trazos"
     minSdk = 24
     targetSdk = 36
     versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()

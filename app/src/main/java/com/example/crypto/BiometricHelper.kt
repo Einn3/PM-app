@@ -27,7 +27,7 @@ object BiometricHelper {
 
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "Desbloquear NodeWarden",
+        title: String = "Desbloquear Trazos",
         subtitle: String = "Usa tu huella o rostro para abrir tu bóveda",
         negativeText: String = "Usar contraseña",
         onSuccess: () -> Unit,

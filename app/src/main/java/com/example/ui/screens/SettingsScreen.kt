@@ -198,9 +198,9 @@ fun SettingsScreen(
                         haptics.confirm()
                         pendingExportFormat = null
                         if (fmt == "JSON") {
-                            exportJsonLauncher.launch("nodewarden-respaldo.json")
+                            exportJsonLauncher.launch("trazos-respaldo.json")
                         } else {
-                            exportCsvLauncher.launch("nodewarden-respaldo.csv")
+                            exportCsvLauncher.launch("trazos-respaldo.csv")
                         }
                     },
                     shape = CircleShape

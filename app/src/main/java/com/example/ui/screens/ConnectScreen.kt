@@ -126,7 +126,7 @@ fun ConnectScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_welcome_art),
-                        contentDescription = "Ilustración amigable de NodeWarden",
+                        contentDescription = "Ilustración amigable de Trazos",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -162,7 +162,7 @@ fun ConnectScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "NodeWarden",
+                                text = "Trazos",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold

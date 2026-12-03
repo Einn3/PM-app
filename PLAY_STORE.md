@@ -31,4 +31,4 @@ El `versionCode` sube solo con cada ejecución.
 - [ ] Prueba cerrada con el número de testers que Play exija a cuentas nuevas antes de producción.
 - [ ] Aclarar en la ficha que es un **cliente no oficial** y confirmar que la licencia/marca de NodeWarden permite usar el nombre.
 
-> Aviso: el `applicationId` (`com.einn3.nodewarden`) no se puede cambiar después de la primera subida.
+> Aviso: el `applicationId` (`com.einn3.trazos`) no se puede cambiar después de la primera subida.

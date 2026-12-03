@@ -82,8 +82,8 @@ object QrCodeHelper {
         val trimmed = secretOrUri.trim()
         if (trimmed.startsWith("otpauth://", ignoreCase = true)) return trimmed
         val cleanSecret = trimmed.replace(" ", "").uppercase()
-        val label = URLEncoder.encode(accountName.ifBlank { "NodeWarden" }, "UTF-8").replace("+", "%20")
-        return "otpauth://totp/$label?secret=$cleanSecret&issuer=NodeWarden"
+        val label = URLEncoder.encode(accountName.ifBlank { "Trazos" }, "UTF-8").replace("+", "%20")
+        return "otpauth://totp/$label?secret=$cleanSecret&issuer=Trazos"
     }
 
     fun parseScannedQr(raw: String): ScannedQrPayload {
