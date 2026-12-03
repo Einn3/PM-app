@@ -86,12 +86,37 @@ data class CipherFieldDto(
     val type: Int = 0
 )
 
+/** Passkey stored by Bitwarden-compatible clients. Every value is an EncString kept as-is. */
+@JsonClass(generateAdapter = true)
+data class Fido2CredentialDto(
+    val credentialId: String? = null,
+    val keyType: String? = null,
+    val keyAlgorithm: String? = null,
+    val keyCurve: String? = null,
+    val keyValue: String? = null,
+    val rpId: String? = null,
+    val rpName: String? = null,
+    val counter: String? = null,
+    val userHandle: String? = null,
+    val userName: String? = null,
+    val userDisplayName: String? = null,
+    val discoverable: String? = null,
+    val creationDate: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PasswordHistoryDto(
+    val password: String? = null,
+    val lastUsedDate: String? = null
+)
+
 @JsonClass(generateAdapter = true)
 data class CipherLoginDto(
     val username: String? = null,
     val password: String? = null,
     val totp: String? = null,
-    val uris: List<CipherUriDto>? = null
+    val uris: List<CipherUriDto>? = null,
+    val fido2Credentials: List<Fido2CredentialDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -117,7 +142,13 @@ data class CipherIdentityDto(
     val address1: String? = null,
     val city: String? = null,
     val postalCode: String? = null,
-    val country: String? = null
+    val country: String? = null,
+    val address2: String? = null,
+    val address3: String? = null,
+    val state: String? = null,
+    val ssn: String? = null,
+    val passportNumber: String? = null,
+    val licenseNumber: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -162,7 +193,8 @@ data class CipherDto(
     val secureNote: CipherNoteDto? = null,
     val sshKey: CipherSshKeyDto? = null,
     val fields: List<CipherFieldDto>? = null,
-    val attachments: List<CipherAttachmentDto>? = null
+    val attachments: List<CipherAttachmentDto>? = null,
+    val passwordHistory: List<PasswordHistoryDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -179,5 +211,6 @@ data class CipherCreateRequest(
     val identity: CipherIdentityDto? = null,
     val secureNote: CipherNoteDto? = null,
     val sshKey: CipherSshKeyDto? = null,
-    val fields: List<CipherFieldDto>? = null
+    val fields: List<CipherFieldDto>? = null,
+    val passwordHistory: List<PasswordHistoryDto>? = null
 )
