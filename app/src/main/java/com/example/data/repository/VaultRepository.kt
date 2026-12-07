@@ -152,6 +152,16 @@ class VaultRepository(
         }
     }
 
+    /**
+     * Inicializa el repositorio si aún no lo está (carga la sesión guardada).
+     * Lo usan los servicios de autocompletado/passkeys, que pueden arrancar
+     * el proceso sin que la UI haya corrido. No toca nada si ya está
+     * inicializado o desbloqueado.
+     */
+    suspend fun ensureInitialized() {
+        if (_authState.value == AuthState.Loading) initialize()
+    }
+
     suspend fun initialize() = withContext(Dispatchers.IO) {
         val existingSession = sessionPreferences.loadSession()
         if (existingSession == null || existingSession.isDemoMode) {

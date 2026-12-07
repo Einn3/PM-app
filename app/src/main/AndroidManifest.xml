@@ -35,6 +35,62 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Autocompletado (Android 8+): rellena usuario/contraseña en otras apps. -->
+        <service
+            android:name=".autofill.TrazosAutofillService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service_config" />
+        </service>
+
+        <!-- Proveedor de passkeys y contraseñas (Android 14+). -->
+        <service
+            android:name=".autofill.TrazosCredentialProviderService"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"
+            tools:targetApi="upside_down_cake">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/credential_provider_config" />
+        </service>
+
+        <!-- Puente de desbloqueo del autocompletado (sin UI propia). -->
+        <activity
+            android:name=".autofill.AutofillAuthActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Confirmación de guardado del autocompletado. -->
+        <activity
+            android:name=".autofill.AutofillSaveActivity"
+            android:exported="false"
+            android:theme="@style/Theme.NodeWarden" />
+
+        <!-- Confirmación del proveedor de credenciales (passkeys y contraseñas). -->
+        <activity
+            android:name=".autofill.CredentialFlowActivity"
+            android:exported="false"
+            android:theme="@style/Theme.NodeWarden" />
+
+        <!-- Desbloqueo de la bóveda para el flujo AuthenticationAction de Credential Manager. -->
+        <activity
+            android:name=".autofill.CredentialUnlockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.NodeWarden" />
     </application>
 
 </manifest>

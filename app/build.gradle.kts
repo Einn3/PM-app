@@ -126,6 +126,10 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.zxing.core)
   implementation(libs.androidx.datastore.preferences)
+  // Fragment >= 1.3.0: lo exige lint (InvalidFragmentVersionForActivityResult)
+  // para registerForActivityResult en AutofillAuthActivity y
+  // CredentialUnlockActivity.
+  implementation(libs.androidx.fragment)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -138,10 +142,12 @@ dependencies {
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
+  // Credential Manager (autocompletado de contraseñas y passkeys): el
+  // proveedor de credenciales usa androidx.credentials.
+  implementation(libs.androidx.credentials)
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:
   // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   // implementation(libs.firebase.appcheck.recaptcha)

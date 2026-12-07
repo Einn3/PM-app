@@ -26,9 +26,11 @@ class CipherPreservationTest {
 
     @Test
     fun passkeysAndPasswordHistorySurviveSave() {
+        // En memoria las passkeys van en claro (el mapper las cifra al
+        // guardar); creationDate y el historial siguen pasando tal cual.
         val passkey = Fido2CredentialDto(
-            credentialId = "2.aaa|bbb|ccc",
-            rpId = "2.ddd|eee|fff",
+            credentialId = "cred-abc",
+            rpId = "example.com",
             creationDate = "2026-01-01T00:00:00Z"
         )
         val history = PasswordHistoryDto(password = "2.ggg|hhh|iii", lastUsedDate = "2026-01-02T00:00:00Z")

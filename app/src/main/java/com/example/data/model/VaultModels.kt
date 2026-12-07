@@ -89,7 +89,8 @@ data class LoginData(
     val password: String = "",
     val totp: String = "",
     val uris: List<CipherUri> = emptyList(),
-    /** Passkeys created by other clients; kept untouched so saving never deletes them. */
+    /** Passkeys del login, en claro en memoria (se descifran al leer el
+     *  vault y se cifran al guardar, como el usuario y la contraseña). */
     val passkeys: List<Fido2CredentialDto> = emptyList()
 )
 
