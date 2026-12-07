@@ -19,7 +19,10 @@ import androidx.credentials.GetPasswordRequest
 import androidx.credentials.GetPublicKeyCredentialRequest
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialException
+import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialUnknownException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.credentials.provider.BeginCreateCredentialRequest
 import androidx.credentials.provider.BeginCreateCredentialResponse
 import androidx.credentials.provider.BeginCreatePasswordCredentialRequest
@@ -82,7 +85,7 @@ class TrazosCredentialProviderService : CredentialProviderService() {
                 }
                 callback.onResult(response)
             } catch (e: Exception) {
-                callback.onError(CreateCredentialException(CreateCredentialException.TYPE_UNKNOWN, e.message))
+                callback.onError(CreateCredentialUnknownException(e.message))
             }
         }
     }
@@ -200,7 +203,7 @@ class TrazosCredentialProviderService : CredentialProviderService() {
                 }
                 callback.onResult(BeginGetCredentialResponse(getEntries = entries))
             } catch (e: Exception) {
-                callback.onError(GetCredentialException(GetCredentialException.TYPE_UNKNOWN, e.message))
+                callback.onError(GetCredentialUnknownException(e.message))
             }
         }
     }
@@ -216,7 +219,7 @@ class TrazosCredentialProviderService : CredentialProviderService() {
             try {
                 repository.ensureInitialized()
                 if (repository.authState.value !is AuthState.Unlocked) {
-                    callback.onError(CreateCredentialException(CreateCredentialException.TYPE_UNKNOWN, "Bóveda bloqueada"))
+                    callback.onError(CreateCredentialUnknownException("Bóveda bloqueada"))
                     return@launch
                 }
                 when (request) {
@@ -246,11 +249,11 @@ class TrazosCredentialProviderService : CredentialProviderService() {
                         callback.onResult(CreatePasswordResponse())
                     }
                     else -> callback.onError(
-                        CreateCredentialException(CreateCredentialException.TYPE_UNKNOWN, "Tipo no soportado")
+                        CreateCredentialUnknownException("Tipo no soportado")
                     )
                 }
             } catch (e: Exception) {
-                callback.onError(CreateCredentialException(CreateCredentialException.TYPE_UNKNOWN, e.message))
+                callback.onError(CreateCredentialUnknownException(e.message))
             }
         }
     }
@@ -266,7 +269,7 @@ class TrazosCredentialProviderService : CredentialProviderService() {
             try {
                 repository.ensureInitialized()
                 if (repository.authState.value !is AuthState.Unlocked) {
-                    callback.onError(GetCredentialException(GetCredentialException.TYPE_NO_CREDENTIAL, "Bóveda bloqueada"))
+                    callback.onError(NoCredentialException("Bóveda bloqueada"))
                     return@launch
                 }
                 when (request) {
@@ -278,7 +281,7 @@ class TrazosCredentialProviderService : CredentialProviderService() {
                         val match = VaultMatcher.matchPasskeys(repository.ciphers.value, data.rpId, allowed)
                             .firstOrNull()
                             ?: run {
-                                callback.onError(GetCredentialException(GetCredentialException.TYPE_NO_CREDENTIAL, "Sin passkeys para ${data.rpId}"))
+                                callback.onError(NoCredentialException("Sin passkeys para ${data.rpId}"))
                                 return@launch
                             }
                         val responseJson = PasskeyOperations.assertPasskey(
@@ -291,18 +294,15 @@ class TrazosCredentialProviderService : CredentialProviderService() {
                         // un login: las contraseñas se sirven por el flujo de
                         // entries (onBeginGetCredentialRequest).
                         callback.onError(
-                            GetCredentialException(
-                                GetCredentialException.TYPE_NO_CREDENTIAL,
-                                "Usa el diálogo de credenciales para elegir la contraseña"
-                            )
+                            NoCredentialException("Usa el diálogo de credenciales para elegir la contraseña")
                         )
                     }
                     else -> callback.onError(
-                        GetCredentialException(GetCredentialException.TYPE_UNKNOWN, "Tipo no soportado")
+                        GetCredentialUnknownException("Tipo no soportado")
                     )
                 }
             } catch (e: Exception) {
-                callback.onError(GetCredentialException(GetCredentialException.TYPE_UNKNOWN, e.message))
+                callback.onError(GetCredentialUnknownException(e.message))
             }
         }
     }
