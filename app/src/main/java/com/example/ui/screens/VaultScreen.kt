@@ -49,11 +49,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -1239,7 +1239,7 @@ private fun VaultTypeFilterChip(
                 { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp)) }
             }
             VaultFilter.DOCUMENTS -> {
-                { Icon(Icons.Rounded.Article, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                { Icon(Icons.AutoMirrored.Rounded.Article, contentDescription = null, modifier = Modifier.size(16.dp)) }
             }
             VaultFilter.TRASH -> {
                 { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -1597,7 +1597,7 @@ private fun CipherQuickActionsSheet(
             } else if (cipher.type == CipherType.DOCUMENT && cipher.document != null) {
                 if (cipher.document.documentNumber.isNotBlank()) {
                     SheetActionRow(
-                        icon = Icons.Rounded.Article,
+                        icon = Icons.AutoMirrored.Rounded.Article,
                         title = "Copiar número de documento",
                         onClick = { onCopyValue("Documento", cipher.document.documentNumber, true) }
                     )
@@ -1794,4 +1794,3 @@ private fun rememberSyncSpinAngle(isSyncing: Boolean): () -> Float {
     )
     return remember(angle) { { angle.value } }
 }
-

@@ -10,6 +10,8 @@ import coil.memory.MemoryCache
 import com.example.network.NodeWardenClientFactory
 import java.io.File
 
+private const val RUNNING_LOW_MEMORY_TRIM_LEVEL = 10
+
 class NodeWardenApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
@@ -34,7 +36,7 @@ class NodeWardenApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        if (level >= RUNNING_LOW_MEMORY_TRIM_LEVEL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         ) {
             runCatching {
