@@ -84,6 +84,30 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  // Dependabot: mismas versiones parcheadas para las configuraciones del modulo
+  // (tests: Robolectric trae bcprov 1.81, Truth trae guava 28.1-android,
+  // testing-platform trae grpc-netty 1.57.2 con netty 4.1.93).
+  constraints {
+    implementation("com.google.guava:guava:33.7.2-jre")
+    implementation("io.netty:netty-buffer:4.1.137.Final")
+    implementation("io.netty:netty-codec:4.1.137.Final")
+    implementation("io.netty:netty-codec-http:4.1.137.Final")
+    implementation("io.netty:netty-codec-http2:4.1.137.Final")
+    implementation("io.netty:netty-codec-socks:4.1.137.Final")
+    implementation("io.netty:netty-common:4.1.137.Final")
+    implementation("io.netty:netty-handler:4.1.137.Final")
+    implementation("io.netty:netty-handler-proxy:4.1.137.Final")
+    implementation("io.netty:netty-resolver:4.1.137.Final")
+    implementation("io.netty:netty-transport:4.1.137.Final")
+    implementation("io.netty:netty-transport-native-unix-common:4.1.137.Final")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.84")
+    implementation("org.bouncycastle:bcutil-jdk18on:1.85")
+    implementation("org.bitbucket.b_c:jose4j:0.9.6")
+    implementation("org.jdom:jdom2:2.0.6.1")
+    implementation("org.apache.commons:commons-lang3:3.18.0")
+    implementation("org.apache.httpcomponents:httpclient:4.5.14")
+  }
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
