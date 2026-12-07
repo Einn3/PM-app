@@ -126,6 +126,10 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.zxing.core)
   implementation(libs.androidx.datastore.preferences)
+  // Fragment >= 1.3.0: lo exige lint (InvalidFragmentVersionForActivityResult)
+  // para registerForActivityResult en AutofillAuthActivity y
+  // CredentialUnlockActivity.
+  implementation(libs.androidx.fragment)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
