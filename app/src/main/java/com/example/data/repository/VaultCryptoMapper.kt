@@ -415,22 +415,29 @@ internal object VaultCryptoMapper {
         return list
     }
 
+    // decryptString devuelve "" para null o en blanco; en las passkeys los
+    // campos son nullables y hay que preservar el null (si no, un round-trip
+    // convierte null en "" y la passkey ya no es igual a la original).
+    private fun decryptStringOrNull(cipherString: String?, keys: SymmetricKeys): String? =
+        if (cipherString.isNullOrBlank()) null
+        else BitwardenCrypto.decryptString(cipherString, keys).ifBlank { null }
+
     private fun decryptFido2Credential(
         dto: Fido2CredentialDto,
         keys: SymmetricKeys
     ) = Fido2CredentialDto(
-        credentialId = BitwardenCrypto.decryptString(dto.credentialId, keys),
-        keyType = BitwardenCrypto.decryptString(dto.keyType, keys),
-        keyAlgorithm = BitwardenCrypto.decryptString(dto.keyAlgorithm, keys),
-        keyCurve = BitwardenCrypto.decryptString(dto.keyCurve, keys),
-        keyValue = BitwardenCrypto.decryptString(dto.keyValue, keys),
-        rpId = BitwardenCrypto.decryptString(dto.rpId, keys),
-        rpName = BitwardenCrypto.decryptString(dto.rpName, keys),
-        counter = BitwardenCrypto.decryptString(dto.counter, keys),
-        userHandle = BitwardenCrypto.decryptString(dto.userHandle, keys),
-        userName = BitwardenCrypto.decryptString(dto.userName, keys),
-        userDisplayName = BitwardenCrypto.decryptString(dto.userDisplayName, keys),
-        discoverable = BitwardenCrypto.decryptString(dto.discoverable, keys),
+        credentialId = decryptStringOrNull(dto.credentialId, keys),
+        keyType = decryptStringOrNull(dto.keyType, keys),
+        keyAlgorithm = decryptStringOrNull(dto.keyAlgorithm, keys),
+        keyCurve = decryptStringOrNull(dto.keyCurve, keys),
+        keyValue = decryptStringOrNull(dto.keyValue, keys),
+        rpId = decryptStringOrNull(dto.rpId, keys),
+        rpName = decryptStringOrNull(dto.rpName, keys),
+        counter = decryptStringOrNull(dto.counter, keys),
+        userHandle = decryptStringOrNull(dto.userHandle, keys),
+        userName = decryptStringOrNull(dto.userName, keys),
+        userDisplayName = decryptStringOrNull(dto.userDisplayName, keys),
+        discoverable = decryptStringOrNull(dto.discoverable, keys),
         creationDate = dto.creationDate
     )
 
