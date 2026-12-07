@@ -26,7 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CreatePasswordRequest
+import androidx.credentials.CreatePasswordResponse
 import androidx.credentials.CreatePublicKeyCredentialRequest
+import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.GetPasswordOption
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PasswordCredential
@@ -90,7 +92,7 @@ class CredentialFlowActivity : ComponentActivity() {
             }
             ACTION_GET_PASSKEY -> {
                 val data = getPasskeyOption?.let { WebAuthnJson.parseGetRequest(it.requestJson) }
-                "Usar passkey" to "Iniciar sesión en ${data?.rpName ?: data?.rpId ?: "este sitio"} con tu passkey"
+                "Usar passkey" to "Iniciar sesión en ${data?.rpId ?: "este sitio"} con tu passkey"
             }
             else -> {
                 val cipher = repository.ciphers.value.firstOrNull { it.id == cipherId }
@@ -193,7 +195,7 @@ class CredentialFlowActivity : ComponentActivity() {
         ).getOrThrow()
         PendingIntentHandler.setCreateCredentialResponse(
             intent,
-            androidx.credentials.CreateCredentialResponse(PublicKeyCredential(responseJson = responseJson))
+            CreatePublicKeyCredentialResponse(responseJson)
         )
         finishWithResult(RESULT_OK)
     }
@@ -212,7 +214,7 @@ class CredentialFlowActivity : ComponentActivity() {
         repository.saveCipher(cipher, isNew = true).getOrThrow()
         PendingIntentHandler.setCreateCredentialResponse(
             intent,
-            androidx.credentials.CreateCredentialResponse(PasswordCredential(username, password))
+            CreatePasswordResponse()
         )
         finishWithResult(RESULT_OK)
     }
@@ -241,7 +243,9 @@ class CredentialFlowActivity : ComponentActivity() {
         ).getOrThrow()
         PendingIntentHandler.setGetCredentialResponse(
             intent,
-            androidx.credentials.GetCredentialResponse(PublicKeyCredential(responseJson = responseJson))
+            androidx.credentials.GetCredentialResponse(
+                PublicKeyCredential(authenticationResponseJson = responseJson)
+            )
         )
         finishWithResult(RESULT_OK)
     }
