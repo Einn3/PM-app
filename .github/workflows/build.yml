@@ -17,7 +17,7 @@ jobs:
       - name: Pruebas unitarias
         run: gradle testDebugUnitTest --no-configuration-cache
         continue-on-error: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
@@ -28,7 +28,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: test1234
           KEY_PASSWORD: test1234
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app-release-test
           path: app/build/outputs/apk/release/*.apk
