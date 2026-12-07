@@ -195,7 +195,7 @@ class CredentialFlowActivity : ComponentActivity() {
         ).getOrThrow()
         PendingIntentHandler.setCreateCredentialResponse(
             intent,
-            CreatePublicKeyCredentialResponse(responseJson)
+            CreatePublicKeyCredentialResponse(registrationResponseJson = responseJson)
         )
         finishWithResult(RESULT_OK)
     }
@@ -243,9 +243,7 @@ class CredentialFlowActivity : ComponentActivity() {
         ).getOrThrow()
         PendingIntentHandler.setGetCredentialResponse(
             intent,
-            androidx.credentials.GetCredentialResponse(
-                PublicKeyCredential(authenticationResponseJson = responseJson)
-            )
+            androidx.credentials.GetCredentialResponse(PublicKeyCredential(authenticationResponseJson = responseJson))
         )
         finishWithResult(RESULT_OK)
     }
