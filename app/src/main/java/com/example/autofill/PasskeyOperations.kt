@@ -85,13 +85,18 @@ object PasskeyOperations {
     /**
      * Firma una aserción con la passkey guardada y sube su contador.
      * Devuelve el JSON de autenticación.
+     *
+     * Si [clientDataHash] viene dado (el cliente ya construyó su propio
+     * clientDataJSON), se firma sobre ese hash; el clientDataJSON de la
+     * respuesta se reconstruye igual que siempre (best-effort).
      */
     suspend fun assertPasskey(
         repository: VaultRepository,
         data: GetPasskeyRequestData,
         origin: String,
         cipher: VaultCipher,
-        credential: Fido2CredentialDto
+        credential: Fido2CredentialDto,
+        clientDataHash: ByteArray? = null
     ): Result<String> = runCatching {
         val keyValue = credential.keyValue
             ?: error("La passkey no tiene clave privada guardada")
@@ -103,13 +108,14 @@ object PasskeyOperations {
             challengeB64 = data.challengeB64,
             origin = origin
         )
-        val clientDataHash = PasskeyCrypto.sha256(clientDataJson.toByteArray(Charsets.UTF_8))
+        val hashToSign = clientDataHash
+            ?: PasskeyCrypto.sha256(clientDataJson.toByteArray(Charsets.UTF_8))
         val authenticatorData = PasskeyCrypto.buildAuthenticatorData(
             rpId = data.rpId,
             flags = 0x05, // UP | UV: la bóveda está desbloqueada
             counter = counter
         )
-        val signature = PasskeyCrypto.sign(privateKey, authenticatorData + clientDataHash)
+        val signature = PasskeyCrypto.sign(privateKey, authenticatorData + hashToSign)
         val responseJson = WebAuthnJson.buildGetResponseJson(
             credentialIdB64 = credential.credentialId.orEmpty(),
             clientDataJsonB64 = PasskeyCrypto.base64UrlEncode(clientDataJson.toByteArray(Charsets.UTF_8)),

@@ -116,16 +116,13 @@ object PasskeyCrypto {
     }
 
     /** Clave pública COSE (ES256): {1: 2, 3: -7, -1: 1, -2: x, -3: y}. */
-    fun cosePublicKey(x: ByteArray, y: ByteArray): ByteArray {
-        val out = mutableListOf<Byte>()
-        out += Cbor.mapHeader(5)
-        out += Cbor.int(1); out += Cbor.int(2)
-        out += Cbor.int(3); out += Cbor.int(-7)
-        out += Cbor.int(-1); out += Cbor.int(1)
-        out += Cbor.int(-2); out += Cbor.bytes(x)
-        out += Cbor.int(-3); out += Cbor.bytes(y)
-        return out.toByteArray()
-    }
+    fun cosePublicKey(x: ByteArray, y: ByteArray): ByteArray =
+        Cbor.mapHeader(5) +
+            Cbor.int(1) + Cbor.int(2) +
+            Cbor.int(3) + Cbor.int(-7) +
+            Cbor.int(-1) + Cbor.int(1) +
+            Cbor.int(-2) + Cbor.bytes(x) +
+            Cbor.int(-3) + Cbor.bytes(y)
 
     /** attestationObject fmt "none": {1: "none", 2: authData, 3: {}}. */
     fun buildAttestationObject(
@@ -142,12 +139,10 @@ object PasskeyCrypto {
             credentialId +
             cosePublicKey(x, y)
         val authData = buildAuthenticatorData(rpId, 0x41, 0, attested)
-        val out = mutableListOf<Byte>()
-        out += Cbor.mapHeader(3)
-        out += Cbor.int(1); out += Cbor.text("none")
-        out += Cbor.int(2); out += Cbor.bytes(authData)
-        out += Cbor.int(3); out += Cbor.mapHeader(0)
-        return out.toByteArray()
+        return Cbor.mapHeader(3) +
+            Cbor.int(1) + Cbor.text("none") +
+            Cbor.int(2) + Cbor.bytes(authData) +
+            Cbor.int(3) + Cbor.mapHeader(0)
     }
 
     /** Firma ECDSA-SHA256 en DER (el formato que espera WebAuthn). */

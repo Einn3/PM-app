@@ -85,6 +85,12 @@
             android:name=".autofill.CredentialFlowActivity"
             android:exported="false"
             android:theme="@style/Theme.NodeWarden" />
+
+        <!-- Desbloqueo de la bóveda para el flujo AuthenticationAction de Credential Manager. -->
+        <activity
+            android:name=".autofill.CredentialUnlockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.NodeWarden" />
     </application>
 
 </manifest>

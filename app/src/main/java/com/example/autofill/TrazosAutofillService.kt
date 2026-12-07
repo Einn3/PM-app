@@ -94,7 +94,7 @@ class TrazosAutofillService : AutofillService() {
         return builder.build()
     }
 
-    override fun onSaveRequest(request: SaveRequest, cancellationSignal: CancellationSignal, callback: SaveCallback) {
+    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         serviceScope.launch {
             try {
                 handleSaveRequest(request, callback)
@@ -182,7 +182,7 @@ object AutofillParser {
                         passwordIds += id
                         if (passwordValue == null) passwordValue = value
                     }
-                    hints.any { it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL } -> {
+                    hints.any { it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL_ADDRESS } -> {
                         usernameIds += id
                         if (usernameValue == null) usernameValue = value
                     }
