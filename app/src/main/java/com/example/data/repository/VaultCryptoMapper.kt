@@ -40,7 +40,6 @@ internal object VaultCryptoMapper {
     fun decryptCipherDto(dto: CipherDto, vaultKeys: SymmetricKeys): VaultCipher {
         val keys = BitwardenCrypto.resolveCipherKeys(dto.key, vaultKeys)
         try {
-            val rawType = CipherType.fromCode(dto.type)
 
             val login = dto.login?.let { l ->
                 LoginData(
@@ -50,7 +49,8 @@ internal object VaultCryptoMapper {
                     uris = l.uris.orEmpty().mapNotNull { u ->
                         val decrypted = BitwardenCrypto.decryptString(u.uri, keys)
                         if (decrypted.isBlank()) null else CipherUri(decrypted, u.match)
-                    }
+                    },
+                    passkeys = l.fido2Credentials.orEmpty()
                 )
             }
 
@@ -78,7 +78,13 @@ internal object VaultCryptoMapper {
                     address1 = BitwardenCrypto.decryptString(i.address1, keys),
                     city = BitwardenCrypto.decryptString(i.city, keys),
                     postalCode = BitwardenCrypto.decryptString(i.postalCode, keys),
-                    country = BitwardenCrypto.decryptString(i.country, keys)
+                    country = BitwardenCrypto.decryptString(i.country, keys),
+                    address2 = BitwardenCrypto.decryptString(i.address2, keys),
+                    address3 = BitwardenCrypto.decryptString(i.address3, keys),
+                    state = BitwardenCrypto.decryptString(i.state, keys),
+                    ssn = BitwardenCrypto.decryptString(i.ssn, keys),
+                    passportNumber = BitwardenCrypto.decryptString(i.passportNumber, keys),
+                    licenseNumber = BitwardenCrypto.decryptString(i.licenseNumber, keys)
                 )
             }
 
@@ -98,6 +104,13 @@ internal object VaultCryptoMapper {
                 )
             }
             val metaMap = allFields.filter { it.name.startsWith("_nw_") }.associate { it.name to it.value }
+            // Wire types 6-8 are native Bitwarden types (bank account, driver's license, passport).
+            // They collide with this app's extended type codes, so never read them as Wi-Fi/API/DB.
+            val rawType = if (dto.type in 6..8 && metaMap["_nw_type"].isNullOrBlank()) {
+                CipherType.SECURE_NOTE
+            } else {
+                CipherType.fromCode(dto.type)
+            }
             val resolvedType = if (rawType == CipherType.SECURE_NOTE) {
                 CipherType.fromNameOrNull(metaMap["_nw_type"])?.takeIf { it.isExtendedNoteType } ?: rawType
             } else {
@@ -210,7 +223,8 @@ internal object VaultCryptoMapper {
                 document = document,
                 fields = userFields,
                 attachments = attachments,
-                cipherKeyBase64 = dto.key
+                cipherKeyBase64 = dto.key,
+                passwordHistory = dto.passwordHistory.orEmpty()
             )
         } finally {
             if (keys !== vaultKeys) keys.wipe()
@@ -243,7 +257,8 @@ internal object VaultCryptoMapper {
                                 uri = BitwardenCrypto.encryptString(it.uri.trim(), keys),
                                 match = it.match
                             )
-                        }
+                        },
+                        fido2Credentials = l.passkeys.takeIf { it.isNotEmpty() }
                     )
                 } else null,
                 card = if (cipher.type == CipherType.CARD) {
@@ -271,7 +286,13 @@ internal object VaultCryptoMapper {
                         address1 = BitwardenCrypto.encryptStringOrNull(i.address1, keys),
                         city = BitwardenCrypto.encryptStringOrNull(i.city, keys),
                         postalCode = BitwardenCrypto.encryptStringOrNull(i.postalCode, keys),
-                        country = BitwardenCrypto.encryptStringOrNull(i.country, keys)
+                        country = BitwardenCrypto.encryptStringOrNull(i.country, keys),
+                        address2 = BitwardenCrypto.encryptStringOrNull(i.address2, keys),
+                        address3 = BitwardenCrypto.encryptStringOrNull(i.address3, keys),
+                        state = BitwardenCrypto.encryptStringOrNull(i.state, keys),
+                        ssn = BitwardenCrypto.encryptStringOrNull(i.ssn, keys),
+                        passportNumber = BitwardenCrypto.encryptStringOrNull(i.passportNumber, keys),
+                        licenseNumber = BitwardenCrypto.encryptStringOrNull(i.licenseNumber, keys)
                     )
                 } else null,
                 secureNote = if (cipher.type == CipherType.SECURE_NOTE || cipher.type.isExtendedNoteType) {
@@ -291,7 +312,8 @@ internal object VaultCryptoMapper {
                         value = BitwardenCrypto.encryptStringOrNull(it.value, keys),
                         type = it.type
                     )
-                }.takeIf { it.isNotEmpty() }
+                }.takeIf { it.isNotEmpty() },
+                passwordHistory = cipher.passwordHistory.takeIf { it.isNotEmpty() }
             )
         } finally {
             if (keys !== vaultKeys) keys.wipe()
@@ -334,7 +356,8 @@ internal object VaultCryptoMapper {
             secureNote = req.secureNote,
             sshKey = req.sshKey,
             fields = req.fields,
-            attachments = attachmentDtos
+            attachments = attachmentDtos,
+            passwordHistory = req.passwordHistory
         )
     }
 

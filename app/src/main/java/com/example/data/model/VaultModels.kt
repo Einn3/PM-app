@@ -1,6 +1,8 @@
 package com.example.data.model
 
 import androidx.compose.runtime.Immutable
+import com.example.network.Fido2CredentialDto
+import com.example.network.PasswordHistoryDto
 
 enum class ThemeMode(val label: String) {
     SYSTEM("Sistema"),
@@ -86,7 +88,9 @@ data class LoginData(
     val username: String = "",
     val password: String = "",
     val totp: String = "",
-    val uris: List<CipherUri> = emptyList()
+    val uris: List<CipherUri> = emptyList(),
+    /** Passkeys created by other clients; kept untouched so saving never deletes them. */
+    val passkeys: List<Fido2CredentialDto> = emptyList()
 )
 
 @Immutable
@@ -112,7 +116,13 @@ data class IdentityData(
     val address1: String = "",
     val city: String = "",
     val postalCode: String = "",
-    val country: String = ""
+    val country: String = "",
+    val address2: String = "",
+    val address3: String = "",
+    val state: String = "",
+    val ssn: String = "",
+    val passportNumber: String = "",
+    val licenseNumber: String = ""
 ) {
     val fullName: String
         get() = listOf(title, firstName, middleName, lastName)
@@ -228,7 +238,9 @@ data class VaultCipher(
     val document: DocumentData? = null,
     val fields: List<CustomField> = emptyList(),
     val attachments: List<VaultAttachment> = emptyList(),
-    val cipherKeyBase64: String? = null
+    val cipherKeyBase64: String? = null,
+    /** Previous passwords (still encrypted); kept untouched so saving never deletes them. */
+    val passwordHistory: List<PasswordHistoryDto> = emptyList()
 ) {
     val isDeleted: Boolean get() = !deletedDate.isNullOrBlank()
 

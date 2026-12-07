@@ -295,8 +295,9 @@ fun CipherEditorScreen(
                         revisionDate = existing?.revisionDate.orEmpty(),
                         creationDate = existing?.creationDate.orEmpty(),
                         cipherKeyBase64 = existing?.cipherKeyBase64,
+                        passwordHistory = existing?.passwordHistory.orEmpty(),
                         login = if (type == CipherType.LOGIN) {
-                            LoginData(
+                            (existing?.login ?: LoginData()).copy(
                                 username = username.trim(),
                                 password = password,
                                 totp = totp.trim(),
@@ -314,7 +315,7 @@ fun CipherEditorScreen(
                             )
                         } else null,
                         identity = if (type == CipherType.IDENTITY) {
-                            IdentityData(
+                            (existing?.identity ?: IdentityData()).copy(
                                 firstName = idFirstName.trim(),
                                 lastName = idLastName.trim(),
                                 email = idEmail.trim(),
