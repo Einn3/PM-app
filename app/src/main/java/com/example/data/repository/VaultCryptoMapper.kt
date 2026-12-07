@@ -32,6 +32,7 @@ import com.example.network.CipherLoginDto
 import com.example.network.CipherNoteDto
 import com.example.network.CipherSshKeyDto
 import com.example.network.CipherUriDto
+import com.example.network.Fido2CredentialDto
 import com.example.network.NodeWardenClientFactory
 import java.util.Locale
 
@@ -50,7 +51,10 @@ internal object VaultCryptoMapper {
                         val decrypted = BitwardenCrypto.decryptString(u.uri, keys)
                         if (decrypted.isBlank()) null else CipherUri(decrypted, u.match)
                     },
-                    passkeys = l.fido2Credentials.orEmpty()
+                    // Las passkeys se descifran como el resto de campos: en
+                    // memoria van en claro y al guardar se vuelven a cifrar.
+                    // creationDate NO se descifra: el worker la guarda en claro (ISO).
+                    passkeys = l.fido2Credentials.orEmpty().map { decryptFido2Credential(it, keys) }
                 )
             }
 
@@ -258,7 +262,7 @@ internal object VaultCryptoMapper {
                                 match = it.match
                             )
                         },
-                        fido2Credentials = l.passkeys.takeIf { it.isNotEmpty() }
+                        fido2Credentials = l.passkeys.takeIf { it.isNotEmpty() }?.map { encryptFido2Credential(it, keys) }
                     )
                 } else null,
                 card = if (cipher.type == CipherType.CARD) {
@@ -410,6 +414,44 @@ internal object VaultCryptoMapper {
         }
         return list
     }
+
+    private fun decryptFido2Credential(
+        dto: Fido2CredentialDto,
+        keys: SymmetricKeys
+    ) = Fido2CredentialDto(
+        credentialId = BitwardenCrypto.decryptString(dto.credentialId, keys),
+        keyType = BitwardenCrypto.decryptString(dto.keyType, keys),
+        keyAlgorithm = BitwardenCrypto.decryptString(dto.keyAlgorithm, keys),
+        keyCurve = BitwardenCrypto.decryptString(dto.keyCurve, keys),
+        keyValue = BitwardenCrypto.decryptString(dto.keyValue, keys),
+        rpId = BitwardenCrypto.decryptString(dto.rpId, keys),
+        rpName = BitwardenCrypto.decryptString(dto.rpName, keys),
+        counter = BitwardenCrypto.decryptString(dto.counter, keys),
+        userHandle = BitwardenCrypto.decryptString(dto.userHandle, keys),
+        userName = BitwardenCrypto.decryptString(dto.userName, keys),
+        userDisplayName = BitwardenCrypto.decryptString(dto.userDisplayName, keys),
+        discoverable = BitwardenCrypto.decryptString(dto.discoverable, keys),
+        creationDate = dto.creationDate
+    )
+
+    private fun encryptFido2Credential(
+        dto: Fido2CredentialDto,
+        keys: SymmetricKeys
+    ) = Fido2CredentialDto(
+        credentialId = BitwardenCrypto.encryptStringOrNull(dto.credentialId, keys),
+        keyType = BitwardenCrypto.encryptStringOrNull(dto.keyType, keys),
+        keyAlgorithm = BitwardenCrypto.encryptStringOrNull(dto.keyAlgorithm, keys),
+        keyCurve = BitwardenCrypto.encryptStringOrNull(dto.keyCurve, keys),
+        keyValue = BitwardenCrypto.encryptStringOrNull(dto.keyValue, keys),
+        rpId = BitwardenCrypto.encryptStringOrNull(dto.rpId, keys),
+        rpName = BitwardenCrypto.encryptStringOrNull(dto.rpName, keys),
+        counter = BitwardenCrypto.encryptStringOrNull(dto.counter, keys),
+        userHandle = BitwardenCrypto.encryptStringOrNull(dto.userHandle, keys),
+        userName = BitwardenCrypto.encryptStringOrNull(dto.userName, keys),
+        userDisplayName = BitwardenCrypto.encryptStringOrNull(dto.userDisplayName, keys),
+        discoverable = BitwardenCrypto.encryptStringOrNull(dto.discoverable, keys),
+        creationDate = dto.creationDate
+    )
 
     fun computeHealthReport(items: List<VaultCipher>): VaultHealthReport {
         val activeItems = items.filter { !it.isDeleted }

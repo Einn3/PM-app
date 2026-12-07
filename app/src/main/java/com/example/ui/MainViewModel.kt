@@ -12,9 +12,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.crypto.PasswordAnalysis
 import com.example.crypto.PasswordGenerator
+import com.example.NodeWardenApplication
 import com.example.data.local.AppPreferences
-import com.example.data.local.SessionPreferences
-import com.example.data.local.VaultDatabase
 import com.example.data.model.ActivityLogEntry
 import com.example.data.model.AuthState
 import com.example.data.model.AutoLockOption
@@ -27,9 +26,6 @@ import com.example.data.model.VaultFilter
 import com.example.data.model.VaultFolder
 import com.example.data.model.VaultHealthReport
 import com.example.data.repository.LoginOutcome
-import com.example.data.repository.VaultRepository
-import com.example.network.NetworkMonitor
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -99,14 +95,9 @@ data class VaultUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val networkMonitor = NetworkMonitor(application)
-
-    private val repository = VaultRepository(
-        vaultDao = VaultDatabase.getInstance(application).vaultDao(),
-        sessionPreferences = SessionPreferences(application),
-        attachmentsDir = File(application.filesDir, "attachments_enc"),
-        networkMonitor = networkMonitor
-    )
+    // El repositorio vive en la Application: lo comparten la UI y los
+    // servicios de autocompletado/passkeys (que corren sin Activity).
+    private val repository = (application as NodeWardenApplication).vaultRepository
 
     val authState: StateFlow<AuthState> = repository.authState
 
@@ -349,8 +340,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     override fun onCleared() {
-        networkMonitor.dispose()
-        repository.dispose()
+        // El repositorio y el monitor de red viven en la Application
+        // (los usan también los servicios de autocompletado/passkeys).
         super.onCleared()
     }
 

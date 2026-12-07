@@ -7,10 +7,30 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.local.SessionPreferences
+import com.example.data.local.VaultDatabase
+import com.example.data.repository.VaultRepository
+import com.example.network.NetworkMonitor
 import com.example.network.NodeWardenClientFactory
 import java.io.File
 
 class NodeWardenApplication : Application(), ImageLoaderFactory {
+
+    /**
+     * Repositorio del vault con alcance de aplicación: lo comparten la UI
+     * (MainViewModel) y los servicios de autocompletado/passkeys, que corren
+     * sin Activity. Las claves solo viven en memoria mientras está desbloqueado.
+     */
+    val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(this) }
+
+    val vaultRepository: VaultRepository by lazy {
+        VaultRepository(
+            vaultDao = VaultDatabase.getInstance(this).vaultDao(),
+            sessionPreferences = SessionPreferences(this),
+            attachmentsDir = File(filesDir, "attachments_enc"),
+            networkMonitor = networkMonitor
+        )
+    }
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
