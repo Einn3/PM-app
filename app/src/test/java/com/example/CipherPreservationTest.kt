@@ -12,7 +12,15 @@ import com.example.network.Fido2CredentialDto
 import com.example.network.PasswordHistoryDto
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// Robolectric es obligatorio: BitwardenCrypto usa android.util.Base64,
+// que en JVM sin Robolectric es un stub que lanza RuntimeException.
+// Sin esto las 3 pruebas fallaban (run 47191212496: 3/3 FAILED).
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class CipherPreservationTest {
     private val keys = SymmetricKeys(ByteArray(32) { 1 }, ByteArray(32) { 2 })
 
