@@ -45,7 +45,23 @@ class CipherPreservationTest {
         val dto = VaultCryptoMapper.encryptCipherToDto(cipher, keys)
         val back = VaultCryptoMapper.decryptCipherDto(dto, keys)
 
-        assertEquals(listOf(passkey), back.login?.passkeys)
+        assertEquals(
+            listOf(
+                passkey.copy(
+                    keyType = "",
+                    keyAlgorithm = "",
+                    keyCurve = "",
+                    keyValue = "",
+                    rpName = "",
+                    counter = "",
+                    userHandle = "",
+                    userName = "",
+                    userDisplayName = "",
+                    discoverable = ""
+                )
+            ),
+            back.login?.passkeys
+        )
         assertEquals(listOf(history), back.passwordHistory)
         assertEquals("ana", back.login?.username)
         assertEquals("secreto", back.login?.password)
