@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CreditCard
@@ -26,5 +26,5 @@ fun cipherTypeIcon(type: CipherType): ImageVector = when (type) {
     CipherType.DATABASE -> Icons.Rounded.Storage
     CipherType.SOFTWARE_LICENSE -> Icons.Rounded.WorkspacePremium
     CipherType.CRYPTO_WALLET -> Icons.Rounded.AccountBalanceWallet
-    CipherType.DOCUMENT -> Icons.Rounded.Article
+    CipherType.DOCUMENT -> Icons.AutoMirrored.Rounded.Article
 }

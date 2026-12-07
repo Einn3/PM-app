@@ -33,7 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -263,7 +263,7 @@ private fun FallbackCipherGlyph(cipher: VaultCipher) {
             modifier = Modifier.size(22.dp)
         )
         CipherType.DOCUMENT -> Icon(
-            imageVector = Icons.Rounded.Article,
+            imageVector = Icons.AutoMirrored.Rounded.Article,
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(22.dp)

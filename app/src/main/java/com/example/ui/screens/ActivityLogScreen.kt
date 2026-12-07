@@ -42,7 +42,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.MergeType
+import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
@@ -561,7 +561,7 @@ internal fun activityVisualFor(entry: ActivityLogEntry): ActivityVisual {
             iconTint = EmeraldSuccess
         )
         ActivityAction.CONFLICT_RESOLVED -> ActivityVisual(
-            icon = Icons.Rounded.MergeType,
+            icon = Icons.AutoMirrored.Rounded.MergeType,
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
             iconTint = MaterialTheme.colorScheme.onTertiaryContainer
         )
