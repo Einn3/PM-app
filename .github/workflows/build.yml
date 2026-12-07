@@ -14,14 +14,8 @@ jobs:
       - name: Archivos faltantes
         run: |
           touch app/proguard-rules.pro
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-      - run: gradle assembleDebug --no-configuration-cache
       - name: Pruebas unitarias
         run: gradle testDebugUnitTest --no-configuration-cache
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
       - name: Keystore de prueba (solo para probar rendimiento)
         run: keytool -genkey -v -keystore my-upload-key.jks -storepass test1234 -alias upload -keypass test1234 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test"
       - run: gradle assembleRelease --no-configuration-cache
