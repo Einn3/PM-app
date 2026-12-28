@@ -26,6 +26,8 @@ import com.example.data.model.VaultFilter
 import com.example.data.model.VaultFolder
 import com.example.data.model.VaultHealthReport
 import com.example.data.repository.LoginOutcome
+import java.time.Instant
+import java.time.OffsetDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -104,6 +106,25 @@ internal fun immediateAndDebouncedQuery(source: Flow<String>): Flow<Pair<String,
         source,
         source.debounce { query -> if (query.isBlank()) 0L else 110L }
     ) { immediate, debounced -> immediate to debounced }
+
+/**
+ * Orden de la lista: ultimo modificado/creado primero (revisionDate
+ * descendente, fallback a creationDate), nombre como desempate. Sin
+ * favoritos primero: para eso esta el filtro Favoritos.
+ */
+internal val vaultCipherRecencyComparator: Comparator<VaultCipher> =
+    compareByDescending<VaultCipher> { cipher ->
+        parseVaultInstant(cipher.revisionDate)
+            ?: parseVaultInstant(cipher.creationDate)
+            ?: Instant.MIN
+    }.thenBy { it.name.lowercase() }
+
+private fun parseVaultInstant(raw: String): Instant? {
+    val value = raw.trim()
+    if (value.isEmpty()) return null
+    return runCatching { Instant.parse(value) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -212,7 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     (item.document?.documentNumber?.contains(q, ignoreCase = true) == true) ||
                     item.notes.contains(q, ignoreCase = true)
             }
-        }.sortedWith(compareByDescending<VaultCipher> { it.favorite }.thenBy { it.name.lowercase() })
+        }.sortedWith(vaultCipherRecencyComparator)
 
         VaultUiState(
             ciphers = allCiphers,
