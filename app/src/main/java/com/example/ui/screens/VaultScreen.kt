@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import com.example.ui.components.cipherTypeIcon
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -14,8 +13,6 @@ import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,10 +44,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
@@ -67,7 +65,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
@@ -82,7 +79,6 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WorkspacePremium
-import androidx.compose.material3.DockedSearchBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,16 +88,15 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.VerticalDivider
@@ -137,6 +132,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -387,8 +383,6 @@ private fun VaultListPane(
     modifier: Modifier = Modifier
 ) {
     var folderMenuExpanded by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    var recentQueries by remember { mutableStateOf(listOf<String>()) }
     var quickSheetCipherId by remember { mutableStateOf<String?>(null) }
 
     val selectedFolderName = remember(state.folders, state.selectedFolderId) {
@@ -401,7 +395,7 @@ private fun VaultListPane(
     val headerHeightRef = remember { FloatArray(1) }
     var snapJob by remember { mutableStateOf<Job?>(null) }
 
-    val isHeaderLockedExpanded = searchExpanded || folderMenuExpanded || state.filteredCiphers.isEmpty()
+    val isHeaderLockedExpanded = folderMenuExpanded || state.filteredCiphers.isEmpty()
     val lockedExpandedState by rememberUpdatedState(isHeaderLockedExpanded)
 
     val isHeaderFullyCollapsed by remember {
@@ -494,10 +488,6 @@ private fun VaultListPane(
                 return Velocity.Zero
             }
         }
-    }
-
-    BackHandler(enabled = searchExpanded) {
-        searchExpanded = false
     }
 
     val quickSheetCipher = remember(quickSheetCipherId, state.ciphers) {
@@ -760,131 +750,38 @@ private fun VaultListPane(
             }
         }
 
-        DockedSearchBar(
-            inputField = {
-                SearchBarDefaults.InputField(
-                    query = state.searchQuery,
-                    onQueryChange = onSearchChange,
-                    onSearch = {
-                        haptics.tap()
-                        val trimmed = state.searchQuery.trim()
-                        if (trimmed.isNotBlank()) {
-                            recentQueries = (listOf(trimmed) + recentQueries).distinct().take(5)
-                        }
-                        searchExpanded = false
-                    },
-                    expanded = searchExpanded,
-                    onExpandedChange = { expanded ->
-                        if (expanded != searchExpanded) haptics.tap()
-                        searchExpanded = expanded
-                    },
-                    placeholder = { Text(stringResource(R.string.search_placeholder)) },
-                    leadingIcon = {
-                        if (searchExpanded) {
-                            IconButton(onClick = {
-                                haptics.tap()
-                                searchExpanded = false
-                            }) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Cerrar búsqueda")
-                            }
-                        } else {
-                            Icon(Icons.Rounded.Search, contentDescription = null)
-                        }
-                    },
-                    trailingIcon = {
-                        AnimatedVisibility(
-                            visible = state.searchQuery.isNotEmpty(),
-                            enter = fadeIn(),
-                            exit = fadeOut()
-                        ) {
-                            IconButton(onClick = {
-                                haptics.tap()
-                                onSearchChange("")
-                            }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("vault_search_input")
-                )
+        TextField(
+            value = state.searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = { Text(stringResource(R.string.search_placeholder)) },
+            leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null)
             },
-            expanded = searchExpanded,
-            onExpandedChange = { searchExpanded = it },
+            trailingIcon = {
+                if (state.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        onSearchChange("")
+                    }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                    }
+                }
+            },
+            singleLine = true,
             shape = RoundedCornerShape(28.dp),
-            colors = SearchBarDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent
             ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { haptics.tap() }),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 6.dp)
-        ) {
-            if (state.searchQuery.isBlank()) {
-                val suggestions = recentQueries.ifEmpty {
-                    state.ciphers.filter { !it.isDeleted }.take(4).map { it.name }
-                }
-                if (suggestions.isNotEmpty()) {
-                    Text(
-                        text = if (recentQueries.isNotEmpty()) "Búsquedas recientes" else "Sugerencias rápidas",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
-                    suggestions.forEach { queryText ->
-                        ListItem(
-                            headlineContent = { Text(queryText) },
-                            leadingContent = {
-                                Icon(
-                                    imageVector = if (recentQueries.isNotEmpty()) Icons.Rounded.History else Icons.Rounded.Search,
-                                    contentDescription = null
-                                )
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable {
-                                haptics.tap()
-                                onSearchChange(queryText)
-                            }
-                        )
-                    }
-                }
-            } else {
-                val instantMatches = state.filteredCiphers.take(4)
-                if (instantMatches.isEmpty()) {
-                    Text(
-                        text = "Sin resultados para \"${state.searchQuery}\"",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                } else {
-                    instantMatches.forEach { match ->
-                        ListItem(
-                            headlineContent = {
-                                Text(match.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            supportingContent = {
-                                Text(match.primarySubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            leadingContent = {
-                                CipherAvatar(
-                                    cipher = match,
-                                    serverUrl = session.serverUrl,
-                                    showFavicons = showFavicons,
-                                    isDemoMode = session.isDemoMode,
-                                    size = 38.dp
-                                )
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable {
-                                haptics.tap()
-                                recentQueries = (listOf(match.name) + recentQueries).distinct().take(5)
-                                searchExpanded = false
-                                onSelectCipher(match)
-                            }
-                        )
-                    }
-                }
-            }
-        }
+                .testTag("vault_search_input")
+        )
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
