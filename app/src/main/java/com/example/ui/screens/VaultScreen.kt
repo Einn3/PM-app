@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -83,6 +84,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -145,6 +147,7 @@ import com.example.data.model.ServerSession
 import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFilter
+import com.example.data.model.VaultSortOrder
 import com.example.ui.VaultUiState
 import com.example.ui.components.AnimatedCopyIconButton
 import com.example.ui.components.CipherAvatar
@@ -169,6 +172,7 @@ fun VaultScreen(
     showFavicons: Boolean,
     isExpandedScreen: Boolean,
     onSearchChange: (String) -> Unit,
+    onSortOrderChange: (VaultSortOrder) -> Unit = {},
     onFilterChange: (VaultFilter) -> Unit,
     onFolderChange: (String?) -> Unit,
     onSelectCipher: (VaultCipher) -> Unit,
@@ -317,11 +321,50 @@ fun VaultScreen(
 
         val fabInteraction = remember { MutableInteractionSource() }
         var showTypeMenu by remember { mutableStateOf(false) }
-        Box(
+        var showSortMenu by remember { mutableStateOf(false) }
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 20.dp, bottom = bottomNavInset + navBarBottomPadding + 18.dp)
         ) {
+            Box {
+                SmallFloatingActionButton(
+                    onClick = {
+                        haptics.tap()
+                        showSortMenu = true
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("sort_order_fab")
+                ) {
+                    Icon(Icons.Rounded.Sort, contentDescription = "Ordenar")
+                }
+                DropdownMenu(
+                    expanded = showSortMenu,
+                    onDismissRequest = { showSortMenu = false }
+                ) {
+                    VaultSortOrder.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            leadingIcon = {
+                                if (option == state.sortOrder) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                showSortMenu = false
+                                haptics.confirm()
+                                onSortOrderChange(option)
+                            },
+                            modifier = Modifier.testTag("sort_order_${option.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+            Box {
             ExtendedFloatingActionButton(
                 onClick = {
                     haptics.confirm()
@@ -353,6 +396,7 @@ fun VaultScreen(
                         modifier = Modifier.testTag("new_type_${option.name.lowercase()}")
                     )
                 }
+            }
             }
         }
     }

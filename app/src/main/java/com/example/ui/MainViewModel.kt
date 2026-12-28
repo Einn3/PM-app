@@ -24,6 +24,7 @@ import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFilter
 import com.example.data.model.VaultFolder
+import com.example.data.model.VaultSortOrder
 import com.example.data.model.VaultHealthReport
 import com.example.data.repository.LoginOutcome
 import java.time.Instant
@@ -92,7 +93,8 @@ data class VaultUiState(
     val totalActiveCount: Int = 0,
     val trashCount: Int = 0,
     val isOnline: Boolean = true,
-    val pendingSyncCount: Int = 0
+    val pendingSyncCount: Int = 0,
+    val sortOrder: VaultSortOrder = VaultSortOrder.RECENT
 )
 
 /**
@@ -118,6 +120,17 @@ internal val vaultCipherRecencyComparator: Comparator<VaultCipher> =
             ?: parseVaultInstant(cipher.creationDate)
             ?: Instant.MIN
     }.thenBy { it.name.lowercase() }
+
+internal fun vaultCipherComparator(order: VaultSortOrder): Comparator<VaultCipher> =
+    when (order) {
+        VaultSortOrder.RECENT -> vaultCipherRecencyComparator
+        VaultSortOrder.NAME ->
+            compareBy<VaultCipher> { it.name.lowercase() }
+                .then(vaultCipherRecencyComparator)
+        VaultSortOrder.FAVORITES ->
+            compareByDescending<VaultCipher> { it.favorite }
+                .thenBy { it.name.lowercase() }
+    }
 
 private fun parseVaultInstant(raw: String): Instant? {
     val value = raw.trim()
@@ -175,7 +188,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedCipherId,
         _isSyncing,
         repository.isOnline,
-        repository.pendingSyncCount
+        repository.pendingSyncCount,
+        repository.preferencesFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val allCiphers = values[0] as List<VaultCipher>
@@ -189,6 +203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val syncing = values[6] as Boolean
         val online = values[7] as Boolean
         val pendingCount = values[8] as Int
+        val sortOrder = (values[9] as AppPreferences).vaultSortOrder
 
         val active = allCiphers.filter { !it.isDeleted }
         val trash = allCiphers.filter { it.isDeleted }
@@ -233,7 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     (item.document?.documentNumber?.contains(q, ignoreCase = true) == true) ||
                     item.notes.contains(q, ignoreCase = true)
             }
-        }.sortedWith(vaultCipherRecencyComparator)
+        }.sortedWith(vaultCipherComparator(sortOrder))
 
         VaultUiState(
             ciphers = allCiphers,
@@ -247,7 +262,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalActiveCount = active.size,
             trashCount = trash.size,
             isOnline = online,
-            pendingSyncCount = pendingCount
+            pendingSyncCount = pendingCount,
+            sortOrder = sortOrder
         )
     }
         .flowOn(Dispatchers.Default)
@@ -828,6 +844,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
+    }
+
+    fun setVaultSortOrder(order: VaultSortOrder) {
+        viewModelScope.launch { repository.setVaultSortOrder(order) }
     }
 
     fun setDynamicColor(enabled: Boolean) {

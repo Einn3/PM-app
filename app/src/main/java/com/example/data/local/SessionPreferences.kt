@@ -12,6 +12,7 @@ import com.example.data.model.AutoLockOption
 import com.example.data.model.ClipboardTimeoutOption
 import com.example.data.model.ServerSession
 import com.example.data.model.ThemeMode
+import com.example.data.model.VaultSortOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,7 +33,8 @@ data class AppPreferences(
     val clipboardTimeout: ClipboardTimeoutOption = ClipboardTimeoutOption.THIRTY_SECONDS,
     val showFavicons: Boolean = true,
     val blockScreenshots: Boolean = false,
-    val biometricEnabled: Boolean = false
+    val biometricEnabled: Boolean = false,
+    val vaultSortOrder: VaultSortOrder = VaultSortOrder.RECENT
 )
 
 interface SecretProtector {
@@ -74,6 +76,7 @@ class SessionPreferences(
         val SHOW_FAVICONS = booleanPreferencesKey("show_favicons")
         val BLOCK_SCREENSHOTS = booleanPreferencesKey("block_screenshots")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val VAULT_SORT_ORDER = stringPreferencesKey("vault_sort_order")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -91,7 +94,10 @@ class SessionPreferences(
             showFavicons = prefs[Keys.SHOW_FAVICONS] ?: true,
             blockScreenshots = prefs[Keys.BLOCK_SCREENSHOTS] ?: false,
             biometricEnabled = (prefs[Keys.BIOMETRIC_ENABLED] ?: false) &&
-                !prefs[Keys.ENC_BIOMETRIC_VAULT_KEY].isNullOrBlank()
+                !prefs[Keys.ENC_BIOMETRIC_VAULT_KEY].isNullOrBlank(),
+            vaultSortOrder = runCatching {
+                VaultSortOrder.valueOf(prefs[Keys.VAULT_SORT_ORDER] ?: VaultSortOrder.RECENT.name)
+            }.getOrDefault(VaultSortOrder.RECENT)
         )
     }
 
@@ -187,6 +193,10 @@ class SessionPreferences(
 
     suspend fun setBlockScreenshots(enabled: Boolean) {
         context.dataStore.edit { it[Keys.BLOCK_SCREENSHOTS] = enabled }
+    }
+
+    suspend fun setVaultSortOrder(order: VaultSortOrder) {
+        context.dataStore.edit { it[Keys.VAULT_SORT_ORDER] = order.name }
     }
 
     suspend fun setBiometricUnlock(enabled: Boolean, encodedVaultKeys: String? = null) {

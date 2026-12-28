@@ -63,6 +63,12 @@ enum class VaultFilter(val label: String) {
     TRASH("Papelera")
 }
 
+enum class VaultSortOrder(val label: String) {
+    RECENT("Recientes"),
+    NAME("Nombre A-Z"),
+    FAVORITES("Favoritos primero")
+}
+
 enum class PasswordStrength(val label: String, val score: Int) {
     WEAK("Débil", 1),
     FAIR("Aceptable", 2),

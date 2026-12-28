@@ -24,6 +24,7 @@ import com.example.data.model.VaultAttachment
 import com.example.data.model.VaultCipher
 import com.example.data.model.VaultFolder
 import com.example.data.model.VaultHealthReport
+import com.example.data.model.VaultSortOrder
 import com.example.network.CipherCreateRequest
 import com.example.network.CipherDto
 import com.example.network.FolderDto
@@ -2093,6 +2094,7 @@ class VaultRepository(
         sessionPreferences.setClipboardTimeout(option)
     suspend fun setShowFavicons(enabled: Boolean) = sessionPreferences.setShowFavicons(enabled)
     suspend fun setBlockScreenshots(enabled: Boolean) = sessionPreferences.setBlockScreenshots(enabled)
+    suspend fun setVaultSortOrder(order: VaultSortOrder) = sessionPreferences.setVaultSortOrder(order)
 
     private suspend fun persistAndDecryptSync(
         cipherDtos: List<CipherDto>,
