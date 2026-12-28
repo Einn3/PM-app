@@ -231,7 +231,10 @@ class CredentialFlowActivity : ComponentActivity() {
         if (!ensureUnlockedOrOpenApp()) { finishWithResult(RESULT_CANCELED); return }
         val cipher = repository.ciphers.value.firstOrNull { it.id == cipherId }
             ?: run { finishWithResult(RESULT_CANCELED); return }
-        val credential = cipher.login?.passkeys?.firstOrNull { it.credentialId == credentialId }
+        val credential = cipher.login?.passkeys?.firstOrNull {
+            VaultMatcher.normalizeCredentialId(it.credentialId) ==
+                VaultMatcher.normalizeCredentialId(credentialId)
+        }
             ?: run { finishWithResult(RESULT_CANCELED); return }
         val responseJson = PasskeyOperations.assertPasskey(
             repository = repository,

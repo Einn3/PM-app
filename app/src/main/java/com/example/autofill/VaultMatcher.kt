@@ -59,11 +59,57 @@ object VaultMatcher {
         return 0
     }
 
-    /** Dominio registrable ingenuo: últimas dos etiquetas (login.github.com -> github.com). */
+    /**
+     * Sufijos públicos de dos etiquetas frecuentes: con ellos el dominio
+     * registrable son tres etiquetas (www.mercadolibre.com.mx ->
+     * mercadolibre.com.mx, no com.mx).
+     */
+    private val twoLabelSuffixes = setOf(
+        "com.mx", "com.br", "com.ar", "com.co", "com.pe", "com.ve", "com.ec",
+        "com.gt", "com.uy", "com.py", "com.bo", "com.do", "com.cu", "com.pa",
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "co.jp", "co.kr", "co.in",
+        "com.au", "net.au", "org.au", "com.cn", "com.tw", "com.hk", "com.sg",
+        "co.nz", "co.za", "com.tr", "com.pl", "com.ru", "com.ua", "com.vn",
+        "com.ph", "com.my", "com.id", "com.pk", "com.bd", "com.ng", "com.eg",
+        "com.sa", "com.ae", "co.il", "com.kw", "com.qa"
+    )
+
+    /** Dominio registrable: últimas dos etiquetas (login.github.com -> github.com),
+     *  tres si el sufijo público es de dos (mercadolibre.com.mx). */
     fun baseDomain(host: String): String? {
         val parts = host.trim().lowercase().split(".").filter { it.isNotEmpty() }
         if (parts.size < 2) return null
-        return parts.takeLast(2).joinToString(".")
+        val lastTwo = parts.takeLast(2).joinToString(".")
+        return if (lastTwo in twoLabelSuffixes && parts.size >= 3) {
+            parts.takeLast(3).joinToString(".")
+        } else {
+            lastTwo
+        }
+    }
+
+    /**
+     * credentialId listo para WebAuthn: Bitwarden lo almacena con prefijo
+     * "b64." (p. ej. passkeys migradas de Proton), pero allowCredentials y
+     * la respuesta id/rawId usan el base64url crudo, sin prefijo.
+     */
+    fun normalizeCredentialId(credentialId: String?): String =
+        credentialId?.trim()?.removePrefix("b64.").orEmpty()
+
+    /**
+     * ¿La passkey guardada con [storedRpId] sirve para una petición con
+     * [wantedRpId]? Igualdad exacta, o uno es subdominio del otro dentro
+     * del mismo dominio registrable (www.dropbox.com ~ dropbox.com,
+     * accounts.google.com ~ google.com). Subdominios hermanos no cuentan.
+     */
+    fun rpIdMatches(storedRpId: String, wantedRpId: String): Boolean {
+        val stored = storedRpId.trim().lowercase()
+        val wanted = wantedRpId.trim().lowercase()
+        if (stored.isEmpty() || wanted.isEmpty()) return false
+        if (stored == wanted) return true
+        val subdomain = stored.endsWith(".$wanted") || wanted.endsWith(".$stored")
+        if (!subdomain) return false
+        val storedBase = baseDomain(stored)
+        return storedBase != null && storedBase == baseDomain(wanted)
     }
 
     data class PasskeyMatch(val cipher: VaultCipher, val passkey: Fido2CredentialDto)
@@ -79,15 +125,16 @@ object VaultMatcher {
     ): List<PasskeyMatch> {
         val wanted = rpId.trim().lowercase()
         if (wanted.isEmpty()) return emptyList()
+        val allowed = allowedCredentialIds?.map { normalizeCredentialId(it) }?.toSet()
         return ciphers
             .filter { it.type == CipherType.LOGIN && !it.isDeleted && it.login != null }
             .flatMap { cipher ->
                 cipher.login!!.passkeys.mapNotNull { passkey ->
                     val rp = passkey.rpId?.trim()?.lowercase().orEmpty()
-                    if (rp != wanted) return@mapNotNull null
-                    if (allowedCredentialIds != null) {
-                        val id = passkey.credentialId.orEmpty()
-                        if (id.isEmpty() || id !in allowedCredentialIds) return@mapNotNull null
+                    if (!rpIdMatches(rp, wanted)) return@mapNotNull null
+                    if (allowed != null) {
+                        val id = normalizeCredentialId(passkey.credentialId)
+                        if (id.isEmpty() || id !in allowed) return@mapNotNull null
                     }
                     PasskeyMatch(cipher, passkey)
                 }
