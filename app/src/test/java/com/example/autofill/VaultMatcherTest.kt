@@ -84,4 +84,43 @@ class VaultMatcherTest {
         )
         assertTrue(VaultMatcher.matchPasskeys(ciphers, "gitlab.com").isEmpty())
     }
+
+    @Test
+    fun migratedPasskeyB64PrefixMatchesRawAllowList() {
+        // Forma de almacenamiento Bitwarden (migradas de Proton): "b64.<id>".
+        val passkey = Fido2CredentialDto(
+            credentialId = "b64.Y3JlZC0x", rpId = "www.dropbox.com", userName = "ana"
+        )
+        val ciphers = listOf(login("1", "Dropbox", listOf("https://www.dropbox.com"), listOf(passkey)))
+        // allowCredentials trae el base64url crudo, sin prefijo.
+        assertEquals(1, VaultMatcher.matchPasskeys(ciphers, "dropbox.com", setOf("Y3JlZC0x")).size)
+        assertTrue(VaultMatcher.matchPasskeys(ciphers, "dropbox.com", setOf("b3Ryby1pZA")).isEmpty())
+        // El id para la respuesta WebAuthn va sin prefijo.
+        assertEquals("Y3JlZC0x", VaultMatcher.normalizeCredentialId(passkey.credentialId))
+        assertEquals("Y3JlZC0x", VaultMatcher.normalizeCredentialId("Y3JlZC0x"))
+        assertEquals("", VaultMatcher.normalizeCredentialId(null))
+    }
+
+    @Test
+    fun rpIdSubdomainAndWwwMatch() {
+        assertTrue(VaultMatcher.rpIdMatches("www.dropbox.com", "dropbox.com"))
+        assertTrue(VaultMatcher.rpIdMatches("dropbox.com", "www.dropbox.com"))
+        assertTrue(VaultMatcher.rpIdMatches("accounts.google.com", "google.com"))
+        assertTrue(VaultMatcher.rpIdMatches("login.microsoft.com", "microsoft.com"))
+        assertTrue(VaultMatcher.rpIdMatches("www.mercadolibre.com.mx", "mercadolibre.com.mx"))
+        assertTrue(VaultMatcher.rpIdMatches("github.com", "github.com"))
+    }
+
+    @Test
+    fun rpIdDifferentDomainDoesNotMatch() {
+        assertTrue(!VaultMatcher.rpIdMatches("www.dropbox.com", "gitlab.com"))
+        assertTrue(!VaultMatcher.rpIdMatches("dropbox.com.evil.com", "dropbox.com"))
+        assertTrue(!VaultMatcher.rpIdMatches("evil-dropbox.com", "dropbox.com"))
+        // Subdominios hermanos no cuentan.
+        assertTrue(!VaultMatcher.rpIdMatches("accounts.google.com", "mail.google.com"))
+        // Sufijo público de dos etiquetas: com.mx no es dominio registrable.
+        assertTrue(!VaultMatcher.rpIdMatches("www.mercadolibre.com.mx", "otra.com.mx"))
+        assertEquals("mercadolibre.com.mx", VaultMatcher.baseDomain("www.mercadolibre.com.mx"))
+        assertEquals("github.com", VaultMatcher.baseDomain("login.github.com"))
+    }
 }

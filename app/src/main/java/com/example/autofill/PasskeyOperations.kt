@@ -117,7 +117,9 @@ object PasskeyOperations {
         )
         val signature = PasskeyCrypto.sign(privateKey, authenticatorData + hashToSign)
         val responseJson = WebAuthnJson.buildGetResponseJson(
-            credentialIdB64 = credential.credentialId.orEmpty(),
+            // Sin el prefijo "b64." de almacenamiento Bitwarden: id/rawId
+            // de la respuesta WebAuthn van en base64url crudo.
+            credentialIdB64 = VaultMatcher.normalizeCredentialId(credential.credentialId),
             clientDataJsonB64 = PasskeyCrypto.base64UrlEncode(clientDataJson.toByteArray(Charsets.UTF_8)),
             authenticatorDataB64 = PasskeyCrypto.base64UrlEncode(authenticatorData),
             signatureB64 = PasskeyCrypto.base64UrlEncode(signature),
@@ -128,7 +130,9 @@ object PasskeyOperations {
         val login = cipher.login
         if (login != null) {
             val updated = login.passkeys.map {
-                if (it.credentialId == credential.credentialId) it.copy(counter = counter.toString()) else it
+                val same = VaultMatcher.normalizeCredentialId(it.credentialId) ==
+                    VaultMatcher.normalizeCredentialId(credential.credentialId)
+                if (same) it.copy(counter = counter.toString()) else it
             }
             runCatching {
                 repository.saveCipher(cipher.copy(login = login.copy(passkeys = updated)), isNew = false)

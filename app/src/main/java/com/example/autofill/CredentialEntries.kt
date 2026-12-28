@@ -40,7 +40,7 @@ object CredentialEntries {
                                 context,
                                 CredentialFlowActivity.ACTION_GET_PASSKEY,
                                 cipherId = match.cipher.id,
-                                credentialId = match.passkey.credentialId
+                                credentialId = VaultMatcher.normalizeCredentialId(match.passkey.credentialId)
                             ),
                             beginGetPublicKeyCredentialOption = option,
                             displayName = "${match.cipher.name} · ${match.passkey.rpId ?: data.rpId}"
