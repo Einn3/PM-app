@@ -57,6 +57,81 @@ class PasskeyCryptoTest {
         assertTrue(verifier.verify(signature))
     }
 
+    /**
+     * PKCS#8 estilo migrado (Proton→Bitwarden): ECPrivateKey SEC1 con
+     * [0] parámetros OID prime256v1 y [1] clave pública, envuelto a mano.
+     * Conscrypt lo rechaza al parsear; el respaldo debe extraer el escalar,
+     * firmar y verificar ES256.
+     */
+    @Test
+    fun migratedStylePkcs8ParsesAndSigns() {
+        val pair = PasskeyCrypto.generateP256KeyPair()
+        val original = PasskeyCrypto.privateKeyFromPkcs8B64(pair.privateKeyPkcs8B64)
+            as java.security.interfaces.ECPrivateKey
+        val scalar = original.s.toByteArray().let {
+            if (it.size > 32) it.copyOfRange(it.size - 32, it.size)
+            else ByteArray(32 - it.size) + it
+        }
+        fun tlv(tag: Int, content: ByteArray): ByteArray {
+            val length = if (content.size < 128) {
+                byteArrayOf(content.size.toByte())
+            } else {
+                byteArrayOf(0x81.toByte(), content.size.toByte())
+            }
+            return byteArrayOf(tag.toByte()) + length + content
+        }
+        val oidEcPublicKey = byteArrayOf(0x2A, 0x86.toByte(), 0x48, 0xCE.toByte(), 0x3D, 0x02, 0x01)
+        val oidP256 = byteArrayOf(0x2A, 0x86.toByte(), 0x48, 0xCE.toByte(), 0x3D, 0x03, 0x01, 0x07)
+        val publicPoint = byteArrayOf(0x04) + pair.publicX + pair.publicY
+        val sec1 = tlv(
+            0x30,
+            tlv(0x02, byteArrayOf(1)) +
+                tlv(0x04, scalar) +
+                tlv(0xA0, tlv(0x06, oidP256)) +
+                tlv(0xA1, tlv(0x03, byteArrayOf(0) + publicPoint))
+        )
+        val migratedPkcs8 = tlv(
+            0x30,
+            tlv(0x02, byteArrayOf(0)) +
+                tlv(0x30, tlv(0x06, oidEcPublicKey) + tlv(0x06, oidP256)) +
+                tlv(0x04, sec1)
+        )
+        assertEquals(150, migratedPkcs8.size)
+
+        // Ruta completa y respaldo directo (la JVM puede aceptar el PKCS#8
+        // sin pasar por el respaldo; Conscrypt en Android no).
+        val viaPublicApi = PasskeyCrypto.privateKeyFromPkcs8B64(
+            PasskeyCrypto.base64UrlEncode(migratedPkcs8)
+        )
+        val viaFallback = PasskeyCrypto.privateKeyFromDerFallback(migratedPkcs8)
+        val data = "authData||hash".toByteArray(Charsets.UTF_8)
+        val point = java.security.spec.ECPoint(
+            java.math.BigInteger(1, pair.publicX),
+            java.math.BigInteger(1, pair.publicY)
+        )
+        val pub = KeyFactory.getInstance("EC").generatePublic(
+            java.security.spec.ECPublicKeySpec(point, original.params)
+        )
+        for (key in listOf(viaPublicApi, viaFallback)) {
+            val signature = PasskeyCrypto.sign(key, data)
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(pub)
+            verifier.update(data)
+            assertTrue(verifier.verify(signature))
+        }
+    }
+
+    @Test
+    fun garbageKeyValueFailsWithClearMessage() {
+        val error = runCatching {
+            PasskeyCrypto.privateKeyFromPkcs8B64(
+                PasskeyCrypto.base64UrlEncode(byteArrayOf(1, 2, 3, 4))
+            )
+        }.exceptionOrNull()
+        assertNotNull(error)
+        assertEquals("No se pudo leer la clave privada de la passkey", error!!.message)
+    }
+
     @Test
     fun attestationObjectHasNoneFormatAndValidAuthData() {
         val credentialId = PasskeyCrypto.randomBytes(16)

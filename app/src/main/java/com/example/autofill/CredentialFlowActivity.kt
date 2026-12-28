@@ -5,23 +5,20 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,6 +31,7 @@ import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PasswordCredential
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.provider.PendingIntentHandler
+import androidx.lifecycle.lifecycleScope
 import com.example.MainActivity
 import com.example.NodeWardenApplication
 import com.example.data.model.AuthState
@@ -43,17 +41,17 @@ import com.example.data.model.VaultCipher
 import kotlinx.coroutines.launch
 
 /**
- * Actividad de confirmación del flujo de Credential Manager (Android 14+).
+ * Actividad del flujo de Credential Manager (Android 14+).
  *
- * La fase begin del proveedor ya devolvió entradas; cada entrada abre esta
- * actividad con la acción correspondiente y el id del cipher. Aquí se
- * recupera la petición del proveedor con PendingIntentHandler, se muestra el
- * diálogo de confirmación y se devuelve la respuesta con
+ * Directa, sin pantalla de confirmación: elegir la entrada en la hoja de
+ * Credential Manager ya es el consentimiento del usuario, así que al abrir
+ * se firma/rellena/guarda y se devuelve la respuesta con
  * [PendingIntentHandler.setCreateCredentialResponse] /
- * [PendingIntentHandler.setGetCredentialResponse].
+ * [PendingIntentHandler.setGetCredentialResponse]. Solo se muestra UI si
+ * algo falla (error claro con botón para cerrar).
  *
- * Si la bóveda está bloqueada, se abre [MainActivity] para desbloquear y se
- * cancela el flujo (el usuario vuelve a invocar el diálogo).
+ * Si la bóveda está bloqueada, se abre [MainActivity] para desbloquear y al
+ * volver, ya desbloqueada, la acción se ejecuta directa sin segundo toque.
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class CredentialFlowActivity : ComponentActivity() {
@@ -65,102 +63,68 @@ class CredentialFlowActivity : ComponentActivity() {
         const val ACTION_GET_PASSWORD = "com.example.autofill.GET_PASSWORD"
         const val EXTRA_CIPHER_ID = "cipher_id"
         const val EXTRA_CREDENTIAL_ID = "credential_id"
+        private const val STATE_STARTED = "started"
     }
 
     private val repository get() = (application as NodeWardenApplication).vaultRepository
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val action = intent.action ?: ACTION_GET_PASSWORD
-        val cipherId = intent.getStringExtra(EXTRA_CIPHER_ID)
-        val credentialId = intent.getStringExtra(EXTRA_CREDENTIAL_ID)
-        val createRequest = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)?.callingRequest
-        val getOptions = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)?.credentialOptions
-        val getPasskeyOption = getOptions?.firstOrNull { it is GetPublicKeyCredentialOption } as? GetPublicKeyCredentialOption
-        val getPasswordOption = getOptions?.firstOrNull { it is GetPasswordOption } as? GetPasswordOption
+    private var errorMessage by mutableStateOf<String?>(null)
+    private var started = false
 
-        val (title, subtitle) = when (action) {
-            ACTION_CREATE_PASSKEY -> {
-                val data = (createRequest as? CreatePublicKeyCredentialRequest)
-                    ?.let { WebAuthnJson.parseCreateRequest(it.requestJson) }
-                val rp = data?.rpName ?: data?.rpId ?: "este sitio"
-                "Crear passkey" to "Guardar una passkey para ${data?.userName ?: ""} en $rp"
-            }
-            ACTION_CREATE_PASSWORD -> {
-                val username = (createRequest as? CreatePasswordRequest)?.id ?: ""
-                "Guardar contraseña" to "Guardar la contraseña de $username en Trazos"
-            }
-            ACTION_GET_PASSKEY -> {
-                val data = getPasskeyOption?.let { WebAuthnJson.parseGetRequest(it.requestJson) }
-                "Usar passkey" to "Iniciar sesión en ${data?.rpId ?: "este sitio"} con tu passkey"
-            }
-            else -> {
-                val cipher = repository.ciphers.value.firstOrNull { it.id == cipherId }
-                "Usar contraseña" to "Rellenar la contraseña de ${cipher?.name ?: "tu cuenta"}"
+    private val unlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        lifecycleScope.launch {
+            repository.ensureInitialized()
+            if (repository.authState.value is AuthState.Unlocked) {
+                execute()
+            } else {
+                finishWithResult(RESULT_CANCELED)
             }
         }
+    }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        started = savedInstanceState?.getBoolean(STATE_STARTED) == true
         setContent {
             MaterialTheme {
                 Surface {
-                    ConfirmScreen(
-                        title = title,
-                        subtitle = subtitle,
-                        onConfirm = {
-                            when (action) {
-                                ACTION_CREATE_PASSKEY -> createPasskey(
-                                    createRequest as? CreatePublicKeyCredentialRequest, cipherId
-                                )
-                                ACTION_CREATE_PASSWORD -> createPassword(
-                                    createRequest as? CreatePasswordRequest
-                                )
-                                ACTION_GET_PASSKEY -> getPasskey(getPasskeyOption, cipherId, credentialId)
-                                else -> getPassword(getPasswordOption, cipherId)
-                            }
-                        },
-                        onCancel = { finishWithResult(RESULT_CANCELED) }
-                    )
+                    StatusScreen(error = errorMessage, onClose = { finishWithResult(RESULT_CANCELED) })
+                }
+            }
+        }
+        if (!started) {
+            started = true
+            lifecycleScope.launch {
+                repository.ensureInitialized()
+                if (repository.authState.value is AuthState.Unlocked) {
+                    execute()
+                } else {
+                    unlockLauncher.launch(Intent(this@CredentialFlowActivity, MainActivity::class.java))
                 }
             }
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_STARTED, started)
+    }
+
     @Composable
-    private fun ConfirmScreen(
-        title: String,
-        subtitle: String,
-        onConfirm: suspend () -> Unit,
-        onCancel: () -> Unit
-    ) {
-        var busy by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf<String?>(null) }
-        val scope = rememberCoroutineScope()
+    private fun StatusScreen(error: String?, onClose: () -> Unit) {
         Column(Modifier.padding(24.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(8.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
-            error?.let {
+            if (error == null) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(16.dp))
+                Text("Un momento…", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text("Algo salió mal", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(8.dp))
-                Text(it, color = MaterialTheme.colorScheme.error)
-            }
-            Spacer(Modifier.height(24.dp))
-            Row(Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Cancelar") }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        if (busy) return@Button
-                        busy = true
-                        scope.launch {
-                            try { onConfirm() } catch (e: Exception) {
-                                error = e.message ?: "Error"
-                                busy = false
-                            }
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (busy) "…" else "Confirmar") }
+                Text(error, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(24.dp))
+                Button(onClick = onClose) { Text("Cerrar") }
             }
         }
     }
@@ -170,10 +134,36 @@ class CredentialFlowActivity : ComponentActivity() {
         finish()
     }
 
-    private fun ensureUnlockedOrOpenApp(): Boolean {
-        if (repository.authState.value is AuthState.Unlocked) return true
-        startActivity(Intent(this, MainActivity::class.java))
-        return false
+    /** Ejecuta la acción pedida sin pedir confirmación; error visible si falla. */
+    private suspend fun execute() {
+        try {
+            when (intent.action ?: ACTION_GET_PASSWORD) {
+                ACTION_CREATE_PASSKEY -> createPasskey(
+                    PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)
+                        ?.callingRequest as? CreatePublicKeyCredentialRequest,
+                    intent.getStringExtra(EXTRA_CIPHER_ID)
+                )
+                ACTION_CREATE_PASSWORD -> createPassword(
+                    PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)
+                        ?.callingRequest as? CreatePasswordRequest
+                )
+                ACTION_GET_PASSKEY -> getPasskey(
+                    PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)
+                        ?.credentialOptions
+                        ?.firstOrNull { it is GetPublicKeyCredentialOption } as? GetPublicKeyCredentialOption,
+                    intent.getStringExtra(EXTRA_CIPHER_ID),
+                    intent.getStringExtra(EXTRA_CREDENTIAL_ID)
+                )
+                else -> getPassword(
+                    PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)
+                        ?.credentialOptions
+                        ?.firstOrNull { it is GetPasswordOption } as? GetPasswordOption,
+                    intent.getStringExtra(EXTRA_CIPHER_ID)
+                )
+            }
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "No se pudo completar la acción"
+        }
     }
 
     /** Crear passkey y devolverla al sistema. */
@@ -184,7 +174,6 @@ class CredentialFlowActivity : ComponentActivity() {
         val json = request?.requestJson ?: run { finishWithResult(RESULT_CANCELED); return }
         val data = WebAuthnJson.parseCreateRequest(json)
             ?: run { finishWithResult(RESULT_CANCELED); return }
-        if (!ensureUnlockedOrOpenApp()) { finishWithResult(RESULT_CANCELED); return }
         val existingCipher = cipherId?.let { id -> repository.ciphers.value.firstOrNull { it.id == id } }
         val origin = request.origin ?: "https://${data.rpId}"
         val (responseJson, _) = PasskeyOperations.createPasskey(
@@ -204,7 +193,6 @@ class CredentialFlowActivity : ComponentActivity() {
     private suspend fun createPassword(request: CreatePasswordRequest?) {
         val username = request?.id ?: run { finishWithResult(RESULT_CANCELED); return }
         val password = request.password
-        if (!ensureUnlockedOrOpenApp()) { finishWithResult(RESULT_CANCELED); return }
         val cipher = VaultCipher(
             id = "",
             type = CipherType.LOGIN,
@@ -228,7 +216,6 @@ class CredentialFlowActivity : ComponentActivity() {
         val json = option?.requestJson ?: run { finishWithResult(RESULT_CANCELED); return }
         val data = WebAuthnJson.parseGetRequest(json)
             ?: run { finishWithResult(RESULT_CANCELED); return }
-        if (!ensureUnlockedOrOpenApp()) { finishWithResult(RESULT_CANCELED); return }
         val cipher = repository.ciphers.value.firstOrNull { it.id == cipherId }
             ?: run { finishWithResult(RESULT_CANCELED); return }
         val credential = cipher.login?.passkeys?.firstOrNull {
@@ -253,7 +240,6 @@ class CredentialFlowActivity : ComponentActivity() {
 
     /** Devolver usuario/contraseña del login elegido. */
     private suspend fun getPassword(option: GetPasswordOption?, cipherId: String?) {
-        if (!ensureUnlockedOrOpenApp()) { finishWithResult(RESULT_CANCELED); return }
         val cipher = repository.ciphers.value.firstOrNull { it.id == cipherId }
             ?: run { finishWithResult(RESULT_CANCELED); return }
         val login = cipher.login ?: run { finishWithResult(RESULT_CANCELED); return }

@@ -8,8 +8,11 @@ import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
+import java.security.AlgorithmParameters
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPrivateKeySpec
 import java.security.spec.PKCS8EncodedKeySpec
 
 /**
@@ -73,8 +76,106 @@ object PasskeyCrypto {
     }
 
     fun privateKeyFromPkcs8B64(pkcs8B64: String): PrivateKey {
-        val spec = PKCS8EncodedKeySpec(base64UrlDecode(pkcs8B64))
-        return KeyFactory.getInstance("EC").generatePrivate(spec)
+        val der = base64UrlDecode(pkcs8B64)
+        return try {
+            KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der))
+        } catch (e: Exception) {
+            // Las passkeys migradas (p. ej. de Proton) traen un PKCS#8 armado a
+            // mano cuyo ECPrivateKey SEC1 incluye [0] parámetros y [1] clave
+            // pública; el parser de Conscrypt lo rechaza ("parsing private
+            // key"). Se extrae el escalar d y se construye la clave P-256.
+            try {
+                privateKeyFromDerFallback(der)
+            } catch (fallbackError: Exception) {
+                throw IllegalStateException(
+                    "No se pudo leer la clave privada de la passkey",
+                    fallbackError
+                )
+            }
+        }
+    }
+
+    /**
+     * Respaldo de parseo: localiza el escalar privado dentro de un PKCS#8
+     * (OCTET STRING que envuelve un ECPrivateKey SEC1) o de un SEC1 suelto,
+     * con un lector DER mínimo que valida etiquetas y longitudes.
+     */
+    internal fun privateKeyFromDerFallback(der: ByteArray): PrivateKey {
+        val scalar = extractEcScalar(der)
+            ?: throw IllegalArgumentException("DER sin escalar EC reconocible")
+        val d = BigInteger(1, scalar)
+        val params = p256Params()
+        require(d > BigInteger.ZERO && d < params.order) { "Escalar EC fuera de rango" }
+        return KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(d, params))
+    }
+
+    private fun p256Params(): ECParameterSpec {
+        val parameters = AlgorithmParameters.getInstance("EC")
+        parameters.init(ECGenParameterSpec("secp256r1"))
+        return parameters.getParameterSpec(ECParameterSpec::class.java)
+    }
+
+    /** Un TLV DER: etiqueta, contenido y offset siguiente. */
+    private class DerNode(val tag: Int, val content: ByteArray, val next: Int)
+
+    private fun readDer(bytes: ByteArray, offset: Int): DerNode? {
+        if (offset + 2 > bytes.size) return null
+        val tag = bytes[offset].toInt() and 0xFF
+        var pos = offset + 1
+        val firstLength = bytes[pos++].toInt() and 0xFF
+        val length: Int = if (firstLength < 0x80) {
+            firstLength
+        } else {
+            val lengthBytes = firstLength and 0x7F
+            if (lengthBytes == 0 || lengthBytes > 2 || pos + lengthBytes > bytes.size) return null
+            var value = 0
+            repeat(lengthBytes) { value = (value shl 8) or (bytes[pos++].toInt() and 0xFF) }
+            value
+        }
+        if (length < 0 || pos + length > bytes.size) return null
+        return DerNode(tag, bytes.copyOfRange(pos, pos + length), pos + length)
+    }
+
+    private fun derChildren(content: ByteArray): List<DerNode>? {
+        val children = mutableListOf<DerNode>()
+        var pos = 0
+        while (pos < content.size) {
+            val node = readDer(content, pos) ?: return null
+            children += node
+            pos = node.next
+        }
+        return children
+    }
+
+    /** Escalar d de un ECPrivateKey SEC1: SEQ { INTEGER 1, OCTET STRING d, ... }. */
+    private fun scalarFromSec1(content: ByteArray): ByteArray? {
+        val children = derChildren(content) ?: return null
+        if (children.size < 2) return null
+        val version = children[0]
+        if (version.tag != 0x02 || version.content.isEmpty() ||
+            version.content.any { it != 0.toByte() && it != 1.toByte() }
+        ) return null
+        val privateOctets = children[1]
+        if (privateOctets.tag != 0x04) return null
+        val scalar = privateOctets.content
+        return scalar.takeIf { it.isNotEmpty() && it.size <= 32 }
+    }
+
+    private fun extractEcScalar(der: ByteArray): ByteArray? {
+        val outer = readDer(der, 0) ?: return null
+        if (outer.tag != 0x30 || outer.next != der.size) return null
+        // SEC1 suelto.
+        scalarFromSec1(outer.content)?.let { return it }
+        // PKCS#8: SEQ { INTEGER, SEQ algoritmo, OCTET STRING(SEC1), ... }.
+        val children = derChildren(outer.content) ?: return null
+        for (child in children) {
+            if (child.tag != 0x04) continue
+            val inner = readDer(child.content, 0) ?: continue
+            if (inner.tag == 0x30 && inner.next == child.content.size) {
+                scalarFromSec1(inner.content)?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun fixedBytes(value: BigInteger, size: Int): ByteArray {

@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
  * (crear y usar) y contraseñas guardadas a través de Credential Manager.
  *
  * Solo existe la fase begin: aquí se devuelven entradas y cada entrada abre
- * [CredentialFlowActivity], que confirma con el usuario y devuelve la
+ * [CredentialFlowActivity], que ejecuta directo (elegir la entrada ya es
+ * el consentimiento) y devuelve la
  * respuesta por PendingIntentHandler. No hay ruta directa onCreate/onGet en
  * la API del proveedor.
  *

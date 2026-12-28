@@ -10,7 +10,7 @@ import java.time.Instant
 
 /**
  * Operaciones WebAuthn compartidas entre el servicio (ruta directa) y la
- * Activity de confirmación (ruta por entries). No tocan UI ni intents.
+ * Activity del flujo directo (ruta por entries). No tocan UI ni intents.
  */
 object PasskeyOperations {
 
