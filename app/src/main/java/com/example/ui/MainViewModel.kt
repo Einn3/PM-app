@@ -93,6 +93,18 @@ data class VaultUiState(
     val pendingSyncCount: Int = 0
 )
 
+/**
+ * Par (query inmediata, query debounced) para la búsqueda de la bóveda.
+ * La inmediata es la que ve el campo de texto; la debounced (110 ms,
+ * 0 ms si está en blanco para limpiar al instante) es la que filtra.
+ */
+@OptIn(FlowPreview::class)
+internal fun immediateAndDebouncedQuery(source: Flow<String>): Flow<Pair<String, String>> =
+    combine(
+        source,
+        source.debounce { query -> if (query.isBlank()) 0L else 110L }
+    ) { immediate, debounced -> immediate to debounced }
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // El repositorio vive en la Application: lo comparten la UI y los
@@ -127,14 +139,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _editorPrefill = MutableStateFlow<VaultCipher?>(null)
     val editorPrefill: StateFlow<VaultCipher?> = _editorPrefill.asStateFlow()
 
-    @OptIn(FlowPreview::class)
-    private val debouncedSearchQuery = _searchQuery
-        .debounce { query -> if (query.isBlank()) 0L else 110L }
+    // La query inmediata alimenta el campo de texto (controlado): si solo
+    // llegara la debounced, el InputField revertiría cada carácter tecleado
+    // hasta que pasara el debounce y la lupa no buscaría. El filtrado sí
+    // usa la debounced.
+    private val searchQueries = immediateAndDebouncedQuery(_searchQuery)
 
     val vaultState: StateFlow<VaultUiState> = combine(
         repository.ciphers,
         repository.folders,
-        debouncedSearchQuery,
+        searchQueries,
         _selectedFilter,
         _selectedFolderId,
         _selectedCipherId,
@@ -146,7 +160,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val allCiphers = values[0] as List<VaultCipher>
         @Suppress("UNCHECKED_CAST")
         val folders = values[1] as List<VaultFolder>
-        val query = values[2] as String
+        @Suppress("UNCHECKED_CAST")
+        val (immediateQuery, query) = values[2] as Pair<String, String>
         val filter = values[3] as VaultFilter
         val folderId = values[4] as String?
         val selectedId = values[5] as String?
@@ -203,7 +218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ciphers = allCiphers,
             filteredCiphers = searched,
             folders = folders,
-            searchQuery = _searchQuery.value,
+            searchQuery = immediateQuery,
             selectedFilter = filter,
             selectedFolderId = folderId,
             selectedCipherId = selectedId,
