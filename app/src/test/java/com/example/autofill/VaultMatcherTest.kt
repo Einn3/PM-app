@@ -63,6 +63,86 @@ class VaultMatcherTest {
     }
 
     @Test
+    fun packageMatchesWebDomain() {
+        // App nativa: identificador = paquete, login guarda la web.
+        val discord = listOf(login("1", "Discord", listOf("https://discord.com/login")))
+        assertEquals(listOf("1"), VaultMatcher.matchLogins(discord, "com.discord").map { it.id })
+        val telegram = listOf(login("1", "Telegram", listOf("https://web.telegram.org")))
+        assertEquals(
+            listOf("1"),
+            VaultMatcher.matchLogins(telegram, "org.telegram.messenger").map { it.id }
+        )
+        val dropbox = listOf(login("1", "Dropbox", listOf("https://www.dropbox.com")))
+        assertEquals(
+            listOf("1"),
+            VaultMatcher.matchLogins(dropbox, "com.dropbox.android").map { it.id }
+        )
+    }
+
+    @Test
+    fun unrelatedPackageDoesNotMatch() {
+        val ciphers = listOf(login("1", "Discord", listOf("https://discord.com")))
+        assertTrue(VaultMatcher.matchLogins(ciphers, "com.example.app").isEmpty())
+        assertTrue(VaultMatcher.matchLogins(ciphers, "org.telegram.messenger").isEmpty())
+        // Sin evidencia extra: paquete largo con marca genérica no sugiere.
+        val google = listOf(login("2", "Gmail", listOf("https://mail.google.com")))
+        assertTrue(VaultMatcher.matchLogins(google, "com.google.android.gm").isEmpty())
+    }
+
+    @Test
+    fun androidAppUriBeatsPackageDomain() {
+        val ciphers = listOf(
+            login("1", "Discord web", listOf("https://discord.com")),
+            login("2", "Discord app", listOf("androidapp://com.discord"))
+        )
+        assertEquals(
+            listOf("2", "1"),
+            VaultMatcher.matchLogins(ciphers, "com.discord").map { it.id }
+        )
+    }
+
+    @Test
+    fun fieldClassifierHintsAndHeuristics() {
+        val passwordInputType = 0x00000001 or 0x00000080 // text + password
+        val emailInputType = 0x00000001 or 0x00000020 // text + email
+        val plainText = 0x00000001
+        // Hints oficiales mandan.
+        assertEquals(
+            AutofillFieldClassifier.Kind.PASSWORD,
+            AutofillFieldClassifier.classify(listOf("password"), plainText, null, null, null)
+        )
+        // Sin hints: inputType.
+        assertEquals(
+            AutofillFieldClassifier.Kind.PASSWORD,
+            AutofillFieldClassifier.classify(emptyList(), passwordInputType, null, null, null)
+        )
+        assertEquals(
+            AutofillFieldClassifier.Kind.USERNAME,
+            AutofillFieldClassifier.classify(emptyList(), emailInputType, null, null, null)
+        )
+        // Sin hints ni inputType útil: texto del hint / idEntry.
+        assertEquals(
+            AutofillFieldClassifier.Kind.PASSWORD,
+            AutofillFieldClassifier.classify(
+                emptyList(), plainText, "Contraseña", null, "android.widget.EditText"
+            )
+        )
+        assertEquals(
+            AutofillFieldClassifier.Kind.USERNAME,
+            AutofillFieldClassifier.classify(
+                emptyList(), plainText, null, "login_email", "android.widget.EditText"
+            )
+        )
+        // Campo cualquiera no se clasifica.
+        assertEquals(
+            null,
+            AutofillFieldClassifier.classify(
+                emptyList(), plainText, "Buscar", "search_box", "android.widget.EditText"
+            )
+        )
+    }
+
+    @Test
     fun deletedCiphersDoNotMatch() {
         val deleted = login("1", "GitHub", listOf("https://github.com"))
             .copy(deletedDate = "2026-01-01T00:00:00Z")
