@@ -463,17 +463,21 @@ private fun VaultListPane(
         }
     }
 
-    LaunchedEffect(state.selectedFilter, state.selectedFolderId) {
-        if (headerOffsetPx != 0f) {
-            snapJob?.cancel()
-            snapJob = launch {
-                AnimationState(initialValue = headerOffsetPx).animateTo(
-                    targetValue = 0f,
-                    animationSpec = ExpressiveMotion.effectsSpring()
-                ) {
-                    headerOffsetPx = value
-                }
-            }
+    // Al filtrar/buscar/ordenar, la lista vuelve arriba: si no, LazyColumn
+    // conserva el indice visible y los resultados nuevos quedan sobre el
+    // viewport, obligando a subir scrolleando para verlos.
+    LaunchedEffect(
+        state.searchQuery,
+        state.selectedFilter,
+        state.selectedFolderId,
+        state.sortOrder
+    ) {
+        snapJob?.cancel()
+        headerOffsetPx = 0f
+        if (state.filteredCiphers.isNotEmpty() &&
+            (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+        ) {
+            listState.scrollToItem(0)
         }
     }
 
