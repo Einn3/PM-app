@@ -146,6 +146,12 @@ private fun tabIndexOf(route: String?): Int =
     topTabs.indexOfFirst { it.route == route }
 
 class MainActivity : FragmentActivity() {
+
+    companion object {
+        /** Buscador prellenado (dataset "Buscar en Trazos" del autofill). */
+        const val EXTRA_SEARCH_QUERY = "com.example.extra.SEARCH_QUERY"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -153,6 +159,12 @@ class MainActivity : FragmentActivity() {
             val viewModel: MainViewModel = viewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val authState by viewModel.authState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) {
+                intent?.getStringExtra(EXTRA_SEARCH_QUERY)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { viewModel.setSearchQuery(it) }
+            }
 
             LaunchedEffect(preferences.blockScreenshots) {
                 if (preferences.blockScreenshots) {

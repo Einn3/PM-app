@@ -74,6 +74,12 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Puente "Buscar en Trazos" del autocompletado (sin UI propia). -->
+        <activity
+            android:name=".autofill.AutofillSearchActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Confirmación de guardado del autocompletado. -->
         <activity
             android:name=".autofill.AutofillSaveActivity"

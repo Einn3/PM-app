@@ -86,6 +86,23 @@ class TrazosAutofillService : AutofillService() {
             }.build()
             builder.addDataset(dataset)
         }
+        // Salida siempre disponible: buscar a mano en la bóveda, como
+        // Bitwarden/Proton. Va también cuando hay matches, por si el
+        // correcto no está entre ellos. Dataset con autenticación (API 28+).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val searchIntent = Intent(this, AutofillSearchActivity::class.java).apply {
+                putExtra(AutofillSearchActivity.EXTRA_QUERY, searchQueryFor(identifier))
+            }
+            val sender = PendingIntent.getActivity(
+                this, 2, searchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            ).intentSender
+            builder.addDataset(
+                Dataset.Builder(datasetPresentation("Buscar en Trazos"))
+                    .setAuthentication(sender)
+                    .build()
+            )
+        }
         val saveInfo = SaveInfo.Builder(
             SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD,
             fieldIds
@@ -139,6 +156,16 @@ class TrazosAutofillService : AutofillService() {
         callback.onSuccess(sender)
     }
 
+    /** Texto inicial del buscador: marca del paquete o dominio pedido. */
+    private fun searchQueryFor(identifier: String): String {
+        val labels = identifier.lowercase().split(".").filter { it.isNotEmpty() }
+        return when {
+            labels.size >= 2 && labels[0].length <= 3 -> labels[1]
+            labels.size >= 2 -> labels[labels.size - 2]
+            else -> identifier
+        }
+    }
+
     private fun datasetPresentation(text: String): RemoteViews =
         RemoteViews(packageName, R.layout.autofill_dataset).apply {
             setTextViewText(R.id.autofill_dataset_text, text)
@@ -173,19 +200,27 @@ object AutofillParser {
 
         fun visit(node: AssistStructure.ViewNode) {
             node.webDomain?.let { if (webDomain == null) webDomain = it }
-            val hints = node.autofillHints?.map { it.lowercase() }.orEmpty()
             val id = node.autofillId
-            if (id != null && hints.isNotEmpty()) {
+            if (id != null) {
                 val value = node.autofillValue?.textValue
-                when {
-                    hints.any { it == View.AUTOFILL_HINT_PASSWORD } -> {
+                when (
+                    AutofillFieldClassifier.classify(
+                        hints = node.autofillHints?.map { it.lowercase() }.orEmpty(),
+                        inputType = node.inputType,
+                        hintText = node.hint?.toString(),
+                        idEntry = node.idEntry,
+                        className = node.className
+                    )
+                ) {
+                    AutofillFieldClassifier.Kind.PASSWORD -> {
                         passwordIds += id
                         if (passwordValue == null) passwordValue = value
                     }
-                    hints.any { it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL_ADDRESS } -> {
+                    AutofillFieldClassifier.Kind.USERNAME -> {
                         usernameIds += id
                         if (usernameValue == null) usernameValue = value
                     }
+                    null -> Unit
                 }
             }
             for (i in 0 until node.childCount) {
@@ -204,5 +239,70 @@ object AutofillParser {
             usernameValue = usernameValue,
             passwordValue = passwordValue
         )
+    }
+}
+
+/**
+ * Clasifica un campo como usuario/contraseña. Primero los autofillHints
+ * oficiales; si la app no los pone (Compose y modernas a veces no), cae a
+ * heurísticas: inputType de contraseña/email y texto del hint o idEntry.
+ * Lógica pura sobre valores, sin nodos de Android.
+ */
+object AutofillFieldClassifier {
+
+    enum class Kind { USERNAME, PASSWORD }
+
+    // Variaciones de InputType (valores de android.text.InputType).
+    private const val TYPE_MASK_CLASS = 0x0000000f
+    private const val TYPE_CLASS_TEXT = 0x00000001
+    private const val TYPE_CLASS_NUMBER = 0x00000002
+    private const val TYPE_MASK_VARIATION = 0x00000ff0
+    private const val TEXT_VARIATION_PASSWORD = 0x00000080
+    private const val TEXT_VARIATION_WEB_PASSWORD = 0x000000e0
+    private const val TEXT_VARIATION_EMAIL = 0x00000020
+    private const val TEXT_VARIATION_WEB_EMAIL = 0x000000d0
+    private const val NUMBER_VARIATION_PASSWORD = 0x00000010
+
+    private val passwordWords = listOf(
+        "password", "passwd", "contrasena", "contraseña", "clave", "pin"
+    )
+    private val usernameWords = listOf(
+        "username", "user_name", "usuario", "email", "e-mail", "correo",
+        "login", "account", "cuenta", "phone", "telefono", "teléfono"
+    )
+
+    fun classify(
+        hints: List<String>,
+        inputType: Int,
+        hintText: String?,
+        idEntry: String?,
+        className: String?
+    ): Kind? {
+        if (hints.any { it == View.AUTOFILL_HINT_PASSWORD }) return Kind.PASSWORD
+        if (hints.any {
+                it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL_ADDRESS
+            }
+        ) return Kind.USERNAME
+        if (hints.isNotEmpty()) return null
+
+        // Sin hints: solo campos editables de texto/número.
+        val typeClass = inputType and TYPE_MASK_CLASS
+        val editableClass = className?.contains("EditText") == true
+        if (typeClass != TYPE_CLASS_TEXT && typeClass != TYPE_CLASS_NUMBER && !editableClass) {
+            return null
+        }
+        val variation = inputType and TYPE_MASK_VARIATION
+        if (variation == TEXT_VARIATION_PASSWORD ||
+            variation == TEXT_VARIATION_WEB_PASSWORD ||
+            (typeClass == TYPE_CLASS_NUMBER && variation == NUMBER_VARIATION_PASSWORD)
+        ) return Kind.PASSWORD
+        if (variation == TEXT_VARIATION_EMAIL || variation == TEXT_VARIATION_WEB_EMAIL) {
+            return Kind.USERNAME
+        }
+        val label = listOfNotNull(hintText, idEntry).joinToString(" ").lowercase()
+        if (label.isBlank()) return null
+        if (passwordWords.any { label.contains(it) }) return Kind.PASSWORD
+        if (usernameWords.any { label.contains(it) }) return Kind.USERNAME
+        return null
     }
 }

@@ -15,6 +15,8 @@ import com.example.network.Fido2CredentialDto
  * - host de la URI igual al identificador pedido: 100
  * - URI guardada igual al paquete (el usuario guardó el paquete como URI): 90
  * - mismo dominio base (p. ej. login.github.com ~ github.com): 70
+ * - paquete Android derivado a dominio (com.discord ~ discord.com,
+ *   org.telegram.messenger ~ telegram.org): 80/65, menor que androidapp://
  * - subdominio de uno u otro lado: 60
  */
 object VaultMatcher {
@@ -31,7 +33,7 @@ object VaultMatcher {
             .filter { it.type == CipherType.LOGIN && !it.isDeleted && it.login != null }
             .mapNotNull { cipher ->
                 val best = cipher.login!!.uris
-                    .map { scoreUri(it.uri, wanted) }
+                    .map { scoreUri(it.uri, wanted, cipher.name) }
                     .maxOrNull() ?: 0
                 if (best > 0) ScoredLogin(cipher, best) else null
             }
@@ -39,7 +41,7 @@ object VaultMatcher {
             .map { it.cipher }
     }
 
-    fun scoreUri(rawUri: String, wanted: String): Int {
+    fun scoreUri(rawUri: String, wanted: String, cipherName: String = ""): Int {
         val uri = rawUri.trim().lowercase()
         if (uri.isEmpty()) return 0
         if (uri.startsWith("androidapp://")) {
@@ -56,8 +58,54 @@ object VaultMatcher {
         val wantedBase = baseDomain(wanted)
         if (hostBase != null && hostBase == wantedBase) return 70
         if (host.endsWith(".$wanted") || wanted.endsWith(".$host")) return 60
+        return packageDomainScore(host, hostBase, wanted, cipherName)
+    }
+
+    /**
+     * Apps nativas: el identificador es el paquete (com.discord), pero el
+     * login suele guardar la web (https://discord.com). Se deriva el dominio
+     * invirtiendo las dos primeras etiquetas del paquete
+     * (com.discord -> discord.com, org.telegram.messenger -> telegram.org,
+     * com.dropbox.android -> dropbox.com).
+     *
+     * Con más de dos etiquetas se exige evidencia extra para no sugerir de
+     * más (com.google.android.gm no debe ofrecer cualquier login google.com):
+     * el nombre del item contiene la etiqueta principal (Dropbox, Telegram)
+     * o el host contiene alguna etiqueta extra significativa del paquete.
+     */
+    private fun packageDomainScore(
+        host: String,
+        hostBase: String?,
+        wanted: String,
+        cipherName: String
+    ): Int {
+        val labels = wanted.split(".").filter { it.isNotEmpty() }
+        if (labels.size < 2) return 0
+        val tld = labels[0]
+        // Solo paquetes: primera etiqueta tipo TLD. Un dominio web pedido
+        // (discord.com, login.github.com) no empieza por TLD.
+        if (tld !in packageTlds && tld.length != 2) return 0
+        val brand = labels[1]
+        if (brand.length < 3) return 0
+        val candidate = "$brand.$tld"
+        if (host != candidate && hostBase != candidate) return 0
+        if (labels.size == 2) return 80
+        val name = cipherName.lowercase().filter { it.isLetterOrDigit() }
+        if (name.contains(brand)) return 65
+        val extraLabels = labels.drop(2).filter { it.length >= 4 && it !in genericPackageLabels }
+        if (extraLabels.any { host.split(".").contains(it) }) return 65
         return 0
     }
+
+    private val packageTlds = setOf(
+        "com", "org", "net", "io", "co", "app", "me", "tv", "gg", "dev",
+        "xyz", "info", "biz", "ai", "so", "sh", "to", "cc", "fm", "am"
+    )
+
+    /** Etiquetas de paquete sin valor como evidencia (com.dropbox.android). */
+    private val genericPackageLabels = setOf(
+        "android", "mobile", "app", "apps", "client", "official", "main"
+    )
 
     /**
      * Sufijos públicos de dos etiquetas frecuentes: con ellos el dominio
