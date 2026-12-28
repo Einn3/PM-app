@@ -14,8 +14,6 @@ jobs:
       - name: Archivos faltantes
         run: |
           touch app/proguard-rules.pro
-      - name: Pruebas unitarias
-        run: gradle testDebugUnitTest --no-configuration-cache
       - name: Keystore de prueba fijo (firma estable entre builds)
         env:
           TEST_KEYSTORE_BASE64: ${{ secrets.TEST_KEYSTORE_BASE64 }}
@@ -26,7 +24,14 @@ jobs:
           fi
           printf '%s' "$TEST_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
           test -s my-upload-key.jks
-      - run: gradle assembleRelease --no-configuration-cache
+      # Una sola invocacion: testReleaseUnitTest comparte la compilacion
+      # release con assembleRelease (antes testDebug + assemble por separado
+      # compilaban dos variantes). --no-configuration-cache se queda: en un
+      # runner efimero la configuration cache no se reutiliza entre runs
+      # (vive en .gradle del proyecto, setup-gradle no la restaura) y
+      # serializaria las contrasenas de firma leidas por getenv.
+      - name: Pruebas unitarias + APK release
+        run: gradle testReleaseUnitTest assembleRelease --no-configuration-cache
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.TEST_STORE_PASSWORD }}
