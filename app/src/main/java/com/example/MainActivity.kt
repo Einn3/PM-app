@@ -480,6 +480,7 @@ private fun UnlockedAppShell(
                                     showFavicons = preferences.showFavicons,
                                     isExpandedScreen = isExpandedScreen,
                                     onSearchChange = viewModel::setSearchQuery,
+                                    onSortOrderChange = viewModel::setVaultSortOrder,
                                     onFilterChange = viewModel::setFilter,
                                     onFolderChange = viewModel::setFolderFilter,
                                     onSelectCipher = { cipher ->
